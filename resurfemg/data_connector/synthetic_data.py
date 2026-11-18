@@ -2,10 +2,11 @@
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
 This file contains methods to create synthetic data with several methods.
-"""
+"""  # noqa: D205
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike, NDArray
 from scipy import signal
 
 from resurfemg.preprocessing import filtering as filt
@@ -17,23 +18,31 @@ def respiratory_pattern_generator(
     rr: float = 22,
     ie_ratio: float = 1 / 2,
     t_p_occs: float | None = None,
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Simulate on/off respiratory muscle activation pattern.
 
     This function simulates an on/off respiratory muscle activiation pattern
     for generating a synthetic EMG.
     ---------------------------------------------------------------------------
 
-    Args:
-        t_end (float): end time (Default value = 7 * 60)
-        fs (int): Sampling rate (Default value = 2048)
-        rr (float): Respiratory rate (/min) (Default value = 22)
-        ie_ratio (float): Ratio between inspiratory and expiratory time
-            (Default value = 1 / 2)
-        t_p_occs (float): Timing of occlusions (s) (Default value = None)
+    Parameters
+    ----------
+    t_end : float, optional, default=420
+        The total duration of the simulation in seconds.
+    fs : int
+        Sampling rate (Default value = 2048)
+    rr : float
+        Respiratory rate (/min) (Default value = 22)
+    ie_ratio : float
+        Ratio between inspiratory and expiratory time
+        (Default value = 1 / 2)
+    t_p_occs : float
+        Timing of occlusions (s) (Default value = None)
 
-    Returns:
-        np.array[float]: The simulated on/off respiratory muscle pattern.
+    Returns
+    -------
+    respiratory_pattern : NDArray(np.float64)
+        The simulated on/off respiratory muscle pattern.
 
     """
     ie_fraction = ie_ratio / (ie_ratio + 1)
@@ -55,38 +64,51 @@ def respiratory_pattern_generator(
 
     # reference signal pattern generator
     respiratory_pattern = (
-        signal.square(t_emg * rr / 60 * 2 * np.pi + 0.5, ie_fraction) + 1
-    ) / 2
+        np.asarray(
+            signal.square(t_emg * rr / 60 * 2 * np.pi + 0.5, ie_fraction) + 1
+        )
+        / 2
+    )
     for _, t_occ in enumerate(t_occs):
         i_occ = int(t_occ * fs)
         blocker = np.arange(int(fs * 60 / rr) + 1) / fs * rr / 60 * 2 * np.pi
         squared_wave = (signal.square(blocker, ie_fraction) + 1) / 2
-        respiratory_pattern[i_occ : i_occ + int(fs * 60 / rr) + 1] = squared_wave
+        respiratory_pattern[i_occ : i_occ + int(fs * 60 / rr) + 1] = (
+            squared_wave
+        )
     return respiratory_pattern
 
 
 def simulate_muscle_dynamics(
-    block_pattern: np.ndarray,
+    block_pattern: ArrayLike,
     fs: int = 2048,
     tau_mus_up: float = 0.3,
     tau_mus_down: float = 0.3,
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Simulate muscle activation dynamics.
 
     This function simulates an respiratory muscle activation dynamics for
     generating a synthetic EMG.
     ---------------------------------------------------------------------------
 
-    Args:
-      block_pattern(np.array[float]): Simulated on/off respiratory muscle pattern.
-      fs(int): Sampling rate (Default value = 2048)
-      tau_mus_up(float): Muscle contraction time constant (s) (Default value = 0.3)
-      tau_mus_down(float): Muscle relaxation time constant (s) (Default value = 0.3)
+    Parameters
+    ----------
+    block_pattern : NDArray(np.float64)
+        Simulated on/off respiratory muscle pattern.
+    fs : int, optional, default=2048
+        Sampling rate (Default value = 2048)
+    tau_mus_up : float, optional, default=0.3
+        Muscle contraction time constant (s) (Default value = 0.3)
+    tau_mus_down : float, optional, default=0.3
+        Muscle relaxation time constant (s) (Default value = 0.3)
 
-    Returns:
-      np.array[float]: The simulated muscle activation pattern.
+    Returns
+    -------
+    muscle_activation : NDArray(np.float64)
+        The simulated muscle activation pattern.
 
     """
+    block_pattern = np.asarray(block_pattern, dtype=np.float64)
     # simulate up- and downslope dynamics of EMG
     muscle_activation = np.zeros((len(block_pattern),))
     for i in range(1, len(block_pattern)):
@@ -103,32 +125,39 @@ def simulate_muscle_dynamics(
 
 
 def simulate_ventilator_data(
-    p_mus: np.ndarray,
+    p_mus: ArrayLike,
     fs_vent: int = 100,
-    t_occ_bool: np.ndarray | None = None,
+    t_occ_bool: ArrayLike | None = None,
     **kwargs,
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Simulate ventilator data with occlusion manouevers.
 
     This function simulates ventilator data with occlusion manouevers based on
     the provided `p_mus` and adds noise to the signal.
     ---------------------------------------------------------------------------
 
-    Args:
-        p_mus(numpy.ndarray[float]): Respiratory muscle pressure
-        fs_vent(int): Ventilator sampling rate(Default value = 100)
-        t_occ_bool(numpy.ndarray[bool]): Boolean array.
-            Is true when a Pocc manoeuver is done (Default value = None)
+    Parameters
+    ----------
+        p_mus : ArrayLike
+            Respiratory muscle pressure
+        fs_vent : int
+            Ventilator sampling rate(Default value = 100)
+        t_occ_bool : ArrayLike, optional
+            Boolean array that is true when a Pocc manoeuver is done.
         **kwargs:
+            Additional keyword arguments for lung mechanics and ventilator
+            settings.
 
-    Returns:
-        np.array[float]: The synthetic ventilator pressure, flow and volume
+    Returns
+    -------
+    y_vent : NDArray(np.float64)
+        The synthetic ventilator pressure, flow and volume
 
     """
 
     def evaluate_ventilator_status(
         idx: int,
-        y_vent: np.ndarray,
+        y_vent: NDArray[np.float64],
         vent_settings: dict,
         vent_status: dict,
     ) -> dict:
@@ -136,16 +165,22 @@ def simulate_ventilator_data(
 
         Define the ventilator status (active support, sensitive for trigger)
         based on the ventilator settings and ventilator flow.
-        -----------------------------------------------------------------------
 
-        Args:
-          idx(int): The index to evaluate the ventilator status
-          y_vent(numpy.ndarray): The ventilator pressure, flow and volume
-          vent_settings(dict): The ventilator settings
-          vent_status(dict): The current ventilator status
+        Parameters
+        ----------
+        idx : int
+            The index to evaluate the ventilator status
+        y_vent : NDArray(np.float64)
+            The ventilator pressure, flow and volume
+        vent_settings : dict
+            The ventilator settings
+        vent_status : dict
+            The current ventilator status
 
-        Returns:
-          vent_status: dict: vent_status: The new ventilator status
+        Returns
+        -------
+        vent_status : dict
+            The new ventilator status
 
         """
         if (vent_status["sensitive"] is True) and (
@@ -164,6 +199,8 @@ def simulate_ventilator_data(
             vent_status["p_set"] = 0
         return vent_status
 
+    t_occ_bool = np.asarray(t_occ_bool, dtype=bool)
+    p_mus = np.asarray(p_mus, dtype=np.float64)
     lung_mechanics = {
         "c": 0.050,
         "r": 5,
@@ -189,12 +226,10 @@ def simulate_ventilator_data(
         t_occ_bool = np.zeros(p_mus.shape, dtype=bool)
 
     # Simulate up- and downslope dynamics of airway pressure
-    p_noise_ma = (
-        0
-        * pd.Series(np.random.normal(0, 2, size=(len(p_mus),)))
-        .rolling(fs_vent, min_periods=1, center=True)
-        .mean()
-        .values
+    p_noise_ma = 0 * pd.Series(
+        np.random.normal(0, 2, size=(len(p_mus),))  # noqa: NPY002
+    ).rolling(fs_vent, min_periods=1, center=True).mean().to_numpy(
+        dtype=np.float64
     )
 
     vent_status = {
@@ -221,7 +256,8 @@ def simulate_ventilator_data(
 
             # Occlusion pressure results into negative airway pressure:
             dp_step = (
-                -np.mean(p_mus[i - int(1 * fs_vent / 2) : int(i - 1)]) - p_dp[i - 1]
+                -np.mean(p_mus[i - int(1 * fs_vent / 2) : int(i - 1)])
+                - p_dp[i - 1]
             )
             p_dp[i] = p_dp[i - 1] + dp_step / (vent_settings["tau_dp_up"])
             # During occlusion manoeuvre: flow and volume are zero
@@ -233,7 +269,8 @@ def simulate_ventilator_data(
                 p_dp[i] = p_dp[i - 1] + dp_step / vent_settings["tau_dp_down"]
             # Calculate flows and volumes from equation of motion:
             y_vent[1, i] = (
-                (p_dp[i - 1] + p_mus[i - 1]) - y_vent[2, i - 1] / lung_mechanics["c"]
+                (p_dp[i - 1] + p_mus[i - 1])
+                - y_vent[2, i - 1] / lung_mechanics["c"]
             ) / lung_mechanics["r"]
             y_vent[2, i] = y_vent[2, i - 1] + y_vent[1, i] * 1 / fs_vent
             if (vent_status["sensitive"] is False) and (y_vent[1, i] < 0):
@@ -245,12 +282,12 @@ def simulate_ventilator_data(
 
 
 def simulate_emg(
-    muscle_activation: np.ndarray,
+    muscle_activation: ArrayLike,
     fs_emg: int = 2048,
     emg_amp: float = 5,
     drift_amp: float = 100,
     noise_amp: float = 2,
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Simulate surface respiratory EMG.
 
     This function simulates an surface respiratory emg based on the provided
@@ -258,32 +295,43 @@ def simulate_emg(
     component is included, but can be added later.
     ---------------------------------------------------------------------------
 
-    Args:
-        muscle_activation(float): The muscle activation pattern
-        fs_emg(int): EMG sampling rate (Default value = 2048)
-        emg_amp(float): Approximate EMG-RMS amplitude (uV) (Default value = 5)
-        drift_amp(float): Approximate drift RMS amplitude (uV) (Default value = 100)
-        noise_amp(float): Approximate baseline noise RMS amplitude (uV) (Default value = 2)
+    Parameters
+    ----------
+    muscle_activation : ArrayLike
+        The muscle activation pattern
+    fs_emg : int, optional, default=2048
+        EMG sampling rate (Default value = 2048)
+    emg_amp : float, optional, default = 5
+        Approximate EMG-RMS amplitude (uV) (Default value = 5)
+    drift_amp : float, optional, default = 100
+        Approximate drift RMS amplitude (uV) (Default value = 100)
+    noise_amp : float, optional, default = 2
+        Approximate baseline noise RMS amplitude (uV) (Default value = 2)
 
-    Returns:
-        np.array[float]: The raw synthetic EMG without the ECG added.
+    Returns
+    -------
+    emg_raw : NDArray(np.float64)
+        The raw synthetic EMG without the ECG added.
 
     """
+    muscle_activation = np.asarray(muscle_activation, dtype=np.float64)
+
     n_samp = len(muscle_activation)
     # make respiratory EMG component
-    part_emg = muscle_activation * np.random.normal(0, 2, size=(n_samp,))
+    part_emg = muscle_activation * np.random.normal(0, 2, size=(n_samp,))  # noqa: NPY002
 
     # make noise and drift components
-    part_noise = np.random.normal(0, 2 * noise_amp, size=(n_samp,))
+    part_noise = np.random.normal(0, 2 * noise_amp, size=(n_samp,))  # noqa: NPY002
     part_drift = np.zeros((n_samp,))
 
     f_high = 0.05
-    white_noise = np.random.normal(
+    white_noise = np.random.normal(  # noqa: NPY002
         0, drift_amp, size=(n_samp + int(1 / f_high) * fs_emg,)
     )
-    part_drift_tmp = filt.emg_lowpass_butter(white_noise, f_high, fs_emg, order=3)
+    part_drift_tmp = filt.emg_lowpass_butter(
+        white_noise, f_high, fs_emg, order=3
+    )
     part_drift = part_drift_tmp[int(1 / f_high) * fs_emg :] / f_high
 
     # mix channels, could be remixed with an ecg
-    emg_raw = emg_amp * part_emg + part_drift + part_noise
-    return emg_raw
+    return emg_amp * part_emg + part_drift + part_noise
