@@ -2,41 +2,49 @@
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
 This file contains functions to extract features from preprocessed EMG arrays.
-"""
+"""  # noqa: D205
 
 import warnings
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike, NDArray
 from scipy.integrate import trapezoid
 
 from resurfemg.helper_functions.math_operations import running_smoother
 
 
 def time_to_peak(
-    emg_env,
-    start_idxs,
-    end_idxs,
-):
-    """Calculates the absolute and relative time to peak.
-    ---------------------------------------------------------------------------
-    :param emg_env: an single lead EMG envelope
-    :type emg_env: np.array
-    :param start_idxs: list of individual peak start indices
-    :type start_idxs: ~[int]
-    :param end_idxs: list of individual peak end indices
-    :type end_idxs: ~[int]
+    emg_env: ArrayLike,
+    start_idxs: ArrayLike,
+    end_idxs: ArrayLike,
+) -> tuple[NDArray[np.int_], NDArray[np.float64]]:
+    """Calculate the absolute and relative time to peak.
 
-    :returns abs_times: absolute time-to_peak
-    :rtype abs_times: numpy.ndarray[int]
-    :returns percent_times: relative time-to_peak
-    :rtype percent_times: numpy.ndarray[float]
+    Parameters
+    ----------
+    emg_env : ArrayLike
+        a single lead EMG envelope
+    start_idxs : ArrayLike[int]
+        list of individual peak start indices
+    end_idxs : ArrayLike[int]
+        list of individual peak end indices
+
+    Returns
+    -------
+    abs_times : NDArray[np.int_]
+        absolute time-to-peak
+    percent_times : NDArray[np.float64]
+        relative time-to-peak, in percentage of the peak duration
     """
-    start_idxs = np.array(start_idxs)
-    end_idxs = np.array(end_idxs)
-    abs_times = np.zeros(start_idxs.shape)
+    start_idxs = np.asarray(start_idxs, dtype=int)
+    end_idxs = np.asarray(end_idxs, dtype=int)
+    emg_env = np.asarray(emg_env)
+    abs_times = np.zeros(start_idxs.shape, dtype=int)
     percent_times = np.zeros(start_idxs.shape)
-    for idx, (start_idx, end_idx) in enumerate(zip(start_idxs, end_idxs)):
+    for idx, (start_idx, end_idx) in enumerate(
+        zip(start_idxs, end_idxs, strict=True)
+    ):
         breath_arc = emg_env[start_idx:end_idx]
         smoothed_breath = running_smoother(breath_arc)
         abs_times[idx] = smoothed_breath.argmax()
@@ -46,32 +54,43 @@ def time_to_peak(
 
 
 def pseudo_slope(
-    emg_env,
-    start_idxs,
-    end_idxs,
-    smoothing=True,
-):
-    """This is a function to get the shape/slope of the take-off angle of the
+    emg_env: ArrayLike,
+    start_idxs: ArrayLike,
+    end_idxs: ArrayLike,
+    smoothing: bool = True,
+) -> NDArray[np.float64]:
+    """Get the pseudo-slope of the take-off angle of the EMG signal.
+
+    This is a function to get the shape/slope of the take-off angle of the
     EMG signal. The slope is returned in units/samples (in abs values), not
     true slope. The true slope will depend on sampling rate and pre-
     processing. Therefore, only within sample comparison is recommended.
-    ---------------------------------------------------------------------------
-    :param emg_env: an single lead EMG envelope
-    :type emg_env: np.array
-    :param start_idxs: list of individual peak start indices
-    :type start_idxs: ~[int]
-    :param end_idxs: list of individual peak end indices
-    :type end_idxs: ~[int]
-    :param smoothing: smoothing which can or can not run before calculations
-    :type smoothing: bool
 
-    :returns pseudoslope: initial slope of the peak
-    :rtype pseudoslope: np.ndarray[float]
+    Parameters
+    ----------
+    emg_env : ArrayLike
+        a single lead EMG envelope
+    start_idxs : ArrayLike[int]
+        list of individual peak start indices
+    end_idxs : ArrayLike[int]
+        list of individual peak end indices
+    smoothing : bool, optiona, default=True
+        Whether to apply smoothing to the EMG envelope before calculating the
+        pseudo-slope. (Default value = True)
+
+    Returns
+    -------
+    pseudoslope : NDArray[np.float64]
+        initial slope of the peak
+
     """
-    start_idxs = np.array(start_idxs)
-    end_idxs = np.array(end_idxs)
-    pseudoslopes = np.zeros(start_idxs.shape)
-    for idx, (start_idx, end_idx) in enumerate(zip(start_idxs, end_idxs)):
+    emg_env = np.asarray(emg_env)
+    start_idxs = np.asarray(start_idxs)
+    end_idxs = np.asarray(end_idxs)
+    pseudoslopes = np.zeros(start_idxs.shape, dtype=np.float64)
+    for idx, (start_idx, end_idx) in enumerate(
+        zip(start_idxs, end_idxs, strict=True)
+    ):
         breath_arc = emg_env[start_idx:end_idx]
         pos_arc = abs(breath_arc)
         if smoothing:
@@ -85,60 +104,84 @@ def pseudo_slope(
 
 
 def amplitude(
-    signal,
-    peak_idxs,
-    baseline=None,
-):
-    """Calculate the peak height of signal and the baseline for the windows
+    signal: ArrayLike,
+    peak_idxs: ArrayLike,
+    baseline: ArrayLike | None = None,
+) -> NDArray[np.float64]:
+    """Calculate the peak height of signal relative to baseline.
+
+    Calculate the peak height of signal and the baseline for the windows
     at the peak_idxs relative to the baseline. If no baseline is provided, the
     peak height relative to zero is determined.
-    ---------------------------------------------------------------------------
-    :param signal: signal to determine the peak heights in
-    :type signal: ~numpy.ndarray[float]
-    :param peak_idxs: list of individual peak start indices
-    :type peak_idxs: ~np.ndarray[int]
-    :param baseline: running baseline of the signal
-    :type baseline: ~numpy.ndarray[float]
 
-    :returns amplitudes: list of peak amplitudes
-    :rtype amplitudes: ~np.ndarray[float]
+    Parameters
+    ----------
+    signal : ArrayLike
+        signal to determine the peak heights in
+    peak_idxs : ArrayLike[int]
+        list of individual peak start indices
+    baseline : ArrayLike, optional
+        running baseline of the signal. Defaults to 0.
+
+    Returns
+    -------
+    amplitudes : NDArray[np.float64]
+        list of peak amplitudes
+
     """
-    if baseline is None:
-        baseline = np.zeros(signal.shape)
-    amplitudes = np.array(signal[peak_idxs] - baseline[peak_idxs])
-
-    return amplitudes
+    signal = np.asarray(signal)
+    baseline = (
+        np.asarray(baseline)
+        if baseline is not None
+        else np.zeros(signal.shape)
+    )
+    peak_idxs = np.asarray(peak_idxs, dtype=int)
+    return np.array(signal[peak_idxs] - baseline[peak_idxs])
 
 
 def time_product(
-    signal,
-    fs,
-    start_idxs,
-    end_idxs,
-    baseline=None,
-):
-    """Calculate the time product between the signal and the baseline for the
+    signal: ArrayLike,
+    fs: int,
+    start_idxs: ArrayLike,
+    end_idxs: ArrayLike,
+    baseline: ArrayLike | None = None,
+) -> NDArray[np.float64]:
+    """Compute time products of the signal relative to the baseline.
+
+    Calculate the time product between the signal and the baseline for the
     windows defined by the start_idx and end_idx sample pairs.
-    ---------------------------------------------------------------------------
-    :param signal: signal to calculate the time product over
-    :type signal: ~numpy.ndarray[float]
-    :param fs: sampling frequency
-    :type fs: ~int
-    :param start_idxs: list of individual peak start indices
-    :type start_idxs: ~list[int]
-    :param end_idxs: list of individual peak end indices
-    :type end_idxs: ~list[int]
-    :param baseline: running Baseline of the signal
-    :type baseline: ~numpy.ndarray[float]
 
-    :returns time_products: the calculated time products
-    :rtype time_products: numpy.ndarray[float]
+    Parameters
+    ----------
+    signal : ArrayLike
+        signal to calculate the time product over
+    fs : int
+        sampling frequency
+    start_idxs : ArrayLike[int]
+        list of individual peak start indices
+    end_idxs : ArrayLike[int]
+        list of individual peak end indices
+    baseline : ArrayLike, optional
+        running Baseline of the signal. Defaults to 0.
+
+    Returns
+    -------
+    time_products : NDArray[np.float64]
+        the calculated time products
+
     """
-    if baseline is None:
-        baseline = np.zeros(signal.shape)
-
+    signal = np.asarray(signal)
+    baseline = (
+        np.asarray(baseline)
+        if baseline is not None
+        else np.zeros(signal.shape)
+    )
+    start_idxs = np.asarray(start_idxs, dtype=int)
+    end_idxs = np.asarray(end_idxs, dtype=int)
     time_products = np.zeros(np.asarray(start_idxs).shape)
-    for idx, (start_idx, end_idx) in enumerate(zip(start_idxs, end_idxs)):
+    for idx, (start_idx, end_idx) in enumerate(
+        zip(start_idxs, end_idxs, strict=True)
+    ):
         y_delta = (
             signal[start_idx : end_idx + 1] - baseline[start_idx : end_idx + 1]
         )
@@ -158,55 +201,70 @@ def time_product(
 
 
 def area_under_baseline(
-    signal,
-    fs,
-    peak_idxs,
-    start_idxs,
-    end_idxs,
-    aub_window_s,
-    baseline,
-    ref_signal=None,
-):
-    """Calculate the time product between the baseline and the nadir of the
+    signal: ArrayLike,
+    fs: int,
+    peak_idxs: ArrayLike,
+    start_idxs: ArrayLike,
+    end_idxs: ArrayLike,
+    aub_window_s: int,
+    baseline: ArrayLike,
+    ref_signal: ArrayLike | None = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Calculate the area of the provided signal under the baseline (AUB).
+
+    Calculate the time product between the baseline and the nadir of the
     reference signal in the aub_window_s for the windows defined by the
     start_idx and end_idx sample pairs.
-    ---------------------------------------------------------------------------
-    :param signal: signal to calculate the time product over
-    :type signal: ~numpy.ndarray[float]
-    :param fs: sampling frequency
-    :type fs: ~int
-    :param peak_idxs: list of individual peak indices
-    :type peak_idxs: ~list[int]
-    :param start_idxs: list of individual peak start indices
-    :type start_idxs: ~list[int]
-    :param end_idxs: list of individual peak end indices
-    :type end_idxs: ~list[int]
-    :param aub_window_s: number of samples before and after peak_idxs to look
-    for the nadir
-    :type aub_window_s: ~int
-    :param baseline: running baseline of the signal
-    :type baseline: ~numpy.ndarray[float]
-    :param ref_signal: signal in which the nadir is searched
-    :type ref_signal: ~numpy.ndarray[float]
 
-    :returns aubs: the calculated areas under the baseline
-    :rtype: numpy.ndarray[float]
-    :returns y_ref: the reference signal
-    :rtype: numpy.ndarray[float]
+    Parameters
+    ----------
+    signal : ArrayLike
+        signal to calculate the time product over
+    fs : int
+        sampling frequency
+    peak_idxs : ArrayLike
+        list of individual peak indices
+    start_idxs : ArrayLike
+        list of individual peak start indices
+    end_idxs : ArrayLike
+        list of individual peak end indices
+    aub_window_s : int
+        number of samples before and after peak_idxs to look
+        for the nadir
+    baseline : ArrayLike, optional
+        running baseline of the signal. Defaults to 0.
+    ref_signal : ArrayLike, optional
+        signal in which the nadir is searched (Default value = None)
+
+    Returns
+    -------
+    aubs : NDArray[np.float64]
+        the calculated areas under the baseline
+    y_refs : NDArray[np.float64]
+        the reference values used for the AUB calculation
+
     """
-    if ref_signal is None:
-        ref_signal = signal
+    signal = np.asarray(signal)
+    baseline = (
+        np.asarray(baseline)
+        if baseline is not None
+        else np.zeros(signal.shape)
+    )
+    peak_idxs = np.asarray(peak_idxs, dtype=int)
+    start_idxs = np.asarray(start_idxs, dtype=int)
+    end_idxs = np.asarray(end_idxs, dtype=int)
+    ref_signal = np.asarray(ref_signal) if ref_signal is not None else signal
 
     aubs = np.zeros(np.asarray(peak_idxs).shape)
     y_refs = np.zeros(np.asarray(peak_idxs).shape)
     for idx, (start_idx, peak_idx, end_idx) in enumerate(
-        zip(start_idxs, peak_idxs, end_idxs)
+        zip(start_idxs, peak_idxs, end_idxs, strict=True)
     ):
         y_delta_curve = (
             signal[start_idx : end_idx + 1] - baseline[start_idx : end_idx + 1]
         )
-        ref_start_idx = max([0, peak_idx - aub_window_s])
-        ref_end_idx = min([len(signal) - 1, peak_idx + aub_window_s])
+        ref_start_idx = int(max([0, peak_idx - aub_window_s]))
+        ref_end_idx = int(min([len(signal) - 1, peak_idx + aub_window_s]))
         if not np.all(np.sign(y_delta_curve[1:]) >= 0) and not np.all(
             np.sign(y_delta_curve[1:]) <= 0
         ):
@@ -233,30 +291,39 @@ def area_under_baseline(
 
 
 def respiratory_rate(
-    breath_idxs,
-    fs,
-    outlier_percentile=33,
-    outlier_factor=3,
-):
-    """Estimate respiratory rate based from breath indices. Breath-by-breath
-    respiratory rate larger than the outlier_percentile * outlier_factor are
-    excluded.
-    ---------------------------------------------------------------------------
-    :param breath_idxs: breath indices
-    :type breath_idxs: ~numpy.ndarray[int]
-    :param fs: sampling frequency
-    :type fs: ~int
-    :param outlier_percentile: Respiratory rate outlier percentile
-    :type outlier_percentile: ~float
-    :param outlier_percentile: Respiratory rate outlier factor
-    :type outlier_percentile: ~float
+    breath_idxs: ArrayLike,
+    fs: int,
+    outlier_percentile: float = 33.0,
+    outlier_factor: float = 3.0,
+) -> tuple[float, NDArray[np.float64]]:
+    """Estimate respiratory rate based from breath indices.
 
-    :returns rr_median: median respiratory rate
-    :rtype: ~float
-    :returns rr_b2b: breath-to-breath respiratory rate
-    :rtype rr_b2b: numpy.ndarray[~float]
+    Breath-by-breath respiratory rate larger than the outlier_percentile *
+    outlier_factor are excluded.
+
+    Parameters
+    ----------
+    breath_idxs : numpy.ndarray[int]
+        breath indices
+    fs : int
+        sampling frequency
+    outlier_percentile : float
+        Respiratory rate outlier percentile (Default value = 33)
+    outlier_percentile : float
+        Respiratory rate outlier factor (Default value = 33)
+    outlier_factor :
+         (Default value = 3)
+
+    Returns
+    -------
+    rr_median : float
+         median respiratory rate
+
+    rr_b2b : NDArray[np.float64]
+        breath-by-breath respiratory rates
 
     """
+    breath_idxs = np.asarray(breath_idxs, dtype=int)
     breath_interval = np.array(breath_idxs[1:]) - np.array(breath_idxs[:-1])
     rr_b2b = 60 * fs / breath_interval
     outlier_threshold = outlier_factor * np.percentile(
@@ -268,20 +335,30 @@ def respiratory_rate(
     return rr_median, rr_b2b
 
 
-def percentile_snr(env, window_length=20480):
-    """This function estimates the signal-to-noise ratio (SNR) of the EMG envelope
+def percentile_snr(
+    env: ArrayLike, window_length: int = 20480
+) -> NDArray[np.float64]:
+    """Estimate the SNR of the EMG envelope.
+
+    This function estimates the signal-to-noise ratio (SNR) of the EMG envelope
     using the 25th and 75th percentiles of the envelope within a moving window.
     Implementation based on Graßhof, Crit. Care 2021: Surface EMG-based
     quantification of inspiratory effort: a quantitative comparison with Pes
-    :param env: The EMG envelope signal.
-    :type env: ~numpy.ndarray
-    :param window_length: The length of the moving window in samples.
-    :type window_length: int.
 
-    :returns snr: The estimated SNR of the EMG envelope.
-    :rtype snr: ~numpy.ndarray[float]
+    Parameters
+    ----------
+    env : ArrayLike
+        The EMG envelope signal.
+    window_length : int, optional, default=20480
+        The length of the moving window in samples. (Default value = 20480)
+
+    Returns
+    -------
+    snr : NDArray[np.float64]
+        The estimated SNR of the EMG envelope.
+
     """
-    env_series = pd.Series(env)
+    env_series = pd.Series(np.asarray(env))
     q1 = env_series.rolling(
         window=window_length, min_periods=1, center=True
     ).quantile(0.25)
@@ -297,6 +374,4 @@ def percentile_snr(env, window_length=20480):
             "substraction to get representative SNR values."
         )
         warnings.warn(msg)
-    snr = np.median(q3 / q1)
-
-    return snr
+    return np.median(q3 / q1)
