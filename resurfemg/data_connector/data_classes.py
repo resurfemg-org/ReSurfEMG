@@ -194,7 +194,8 @@ class TimeSeries:
                 key (str): One of "raw", "filt", "clean", "env", "env_ci",
                     "baseline", or a custom signal type.
 
-        Returns:
+        Returns
+        -------
                 numpy.ndarray or tuple: Data of the selected signal type. May be a
                     numpy array or a tuple of two arrays for confidence interval
                     data (lower, upper).
@@ -222,7 +223,8 @@ class TimeSeries:
     def __iter__(self):
         """Iterate over the signal data types in the _y_data dictionary.
 
-        Returns:
+        Returns
+        -------
             iterator: Iterator over the signal data types.
         """
         return iter(self._y_data)
@@ -248,7 +250,8 @@ class TimeSeries:
                 signal_type (str, optional): One of "env", "clean", "filt", or
                     "raw".
 
-        Returns:
+        Returns
+        -------
                 numpy.ndarray: Data of the selected signal type.
         """
         # Use direct dict access for the raw signal since `self.__getitem__`
@@ -1666,10 +1669,12 @@ class TimeSeriesGroup:
                 is also None, all channels are selected.
             default: Channel keys to fall back to when ``channels`` is None.
 
-        Returns:
+        Returns
+        -------
             list: Validated channel keys.
 
-        Raises:
+        Raises
+        ------
             ValueError: If ``channels`` has an unsupported type or contains a
                 key that is not a valid channel.
         """
@@ -1917,7 +1922,8 @@ class TimeSeriesGroup:
                 signal_io (tuple, optional): Tuple where the first element is the
                     input signal type. Default is (None,).
 
-        Returns:
+        Returns
+        -------
                 numpy.ndarray: 2D array of shape (n_channels, n_samples).
         """
         if channel_idxs is None:
@@ -2135,6 +2141,26 @@ class EmgDataGroup(TimeSeriesGroup):
 
         ...
 
+        def detect_emg_breaths(
+            self,
+            channel_idxs: list[int] | np.ndarray | None = None,
+            *,
+            threshold: int = 0,
+            prominence_factor: float = 0.5,
+            min_peak_width_s: int | None = None,
+            peak_set_name: str = "breaths",
+            start_idx: int = 0,
+            end_idx: int | None = None,
+            overwrite: bool = True,
+            signal_io: tuple[tuple[str | None, str], ...] = (
+                ("env", "baseline"),
+            ),
+            min_peak_distance_s: int | None = None,
+        ) -> None:
+            """Detect EMG breaths in the indicated channels."""
+
+        ...
+
     def set_ecg_idx(self, ecg_idx: int | str) -> None:
         """Set the ECG channel index in the group.
 
@@ -2244,14 +2270,26 @@ class VentilatorDataGroup(TimeSeriesGroup):
         self.p_vent_idx: int | None = next(
             (
                 labels.index(label)
-                for label in ["Paw", "Pvent"]
+                for label in ["Paw", "Pvent", "P"]
                 if label in labels
             ),
             None,
         )
-        self.f_idx: int | None = labels.index("F") if "F" in labels else None
-        self.v_vent_idx: int | None = (
-            labels.index("Vvent") if "Vvent" in labels else None
+        self.f_idx: int | None = next(
+            (
+                labels.index(label)
+                for label in ["F", "Flow", "Fvent"]
+                if label in labels
+            ),
+            None,
+        )
+        self.v_vent_idx: int | None = next(
+            (
+                labels.index(label)
+                for label in ["V", "Vvent"]
+                if label in labels
+            ),
+            None,
         )
 
         if self.p_vent_idx is not None:
@@ -2360,7 +2398,8 @@ class VentilatorDataGroup(TimeSeriesGroup):
             **kwargs: Additional keyword arguments passed to the peak detection
                 function.
 
-        Returns:
+        Returns
+        -------
             None
         """
         channel_key_i = (
