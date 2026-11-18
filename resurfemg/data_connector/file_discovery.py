@@ -13,7 +13,7 @@ import pandas as pd
 DEFAULT_REGEX = "**"
 
 
-def find_files(
+def find_files(  # noqa: PLR0912
     base_path: str,
     file_name_regex: str | None = None,
     extension_regex: str | None = None,
@@ -26,24 +26,27 @@ def find_files(
     `file_name_regex`.`extension_regex` starting from the provided base_path
     according to the provided folder_leves. If `folder_levels` is None, all
     files matching the name pattern included, no matter the data organisation.
-    ---------------------------------------------------------------------------
 
-    Args:
-      base_path(str): Path to starting directory
-      file_name_regex(str, optional): file name pattern, see Python Regex docs
-        (Default value = None)
-      extension_regex(str, optional): file extension pattern, see Python Regex docs
-        (Default value = None)
-      folder_levels(list(str), str or None,optional): data directory organisation,
-        e.g. ['patient', 'date'] (Default value = None)
-      verbose(bool, optional): Provide feedback about non-included files
-        (Default value = True)
+    Parameters
+    ----------
+    base_path : str
+        Path to starting directory
+    file_name_regex : str, optional
+        file name pattern, see Python Regex docs
+    extension_regex : str, optional
+        file extension pattern, see Python Regex docs
+    folder_levels : list[str] | str, optional
+        data directory organisation, e.g. ['patient', 'date']
+    verbose : bool, optional, default = True
+        Provide feedback about non-included files
 
-    Returns:
-      pd.DataFrame: Matching file paths tabled by the folder_levels
+    Returns
+    -------
+    files : pd.DataFrame
+        Matching file paths tabled by the folder_levels
 
     """
-    if not os.path.isdir(base_path):
+    if not os.path.isdir(base_path):  # noqa: PTH112
         msg = "Specified base_path cannot be found."
         raise ValueError(msg)
 
@@ -70,23 +73,20 @@ def find_files(
         msg = "Provide either a list, or None as folder_levels."
         raise ValueError(msg)
 
-    if platform.system() == "Windows":
-        path_sep = "\\"
-    else:
-        path_sep = "/"
+    path_sep = "\\" if platform.system() == "Windows" else "/"
 
-    data_pattern = os.path.join(
+    data_pattern = os.path.join(  # noqa: PTH118
         base_path, "**" + path_sep + file_name_regex + "." + extension_regex
     )
-    matching_files = glob.glob(data_pattern, recursive=True)
-    files_structure = list()
+    matching_files = glob.glob(data_pattern, recursive=True)  # noqa: PTH207
+    files_structure = []
     for file_name in matching_files:
-        files_structure.append(
+        files_structure.append(  # noqa: PERF401
             file_name.replace(base_path + path_sep, "").split(path_sep)
         )
 
-    matching_files_structure = list()
-    non_matching_files_structure = list()
+    matching_files_structure = []
+    non_matching_files_structure = []
     for file in files_structure:
         if depth is None:
             matching_files_structure.append(path_sep.join(file))
@@ -106,7 +106,7 @@ def find_files(
     return files
 
 
-def find_folders(
+def find_folders(  # noqa: PLR0912
     base_path: str,
     folder_levels: list[str] | str | None = None,
     verbose: bool = True,
@@ -118,16 +118,22 @@ def find_folders(
     provided are included, no matter the data organisation.
     ---------------------------------------------------------------------------
 
-    Args:
-      base_path(str): Path to starting directory
-      folder_levels(list(str), str, or None optional): data directory organisation, e.g. ['patient', 'date'] (Default value = None)
-      verbose(bool, optional): Provide feedback about non-included files (Default value = True)
+    Parameters
+    ----------
+    base_path : str
+        Path to starting directory
+    folder_levels : list[str] | str | None
+        (Default value = None)
+    verbose : bool
+        (Default value = True)
 
-    Returns:
-      folders: pd.DataFrame: folders: Folder paths tabled by the folder_levels
+    Returns
+    -------
+    folders : pd.DataFrame
+        Folder paths tabled by the folder_levels
 
     """
-    if not os.path.isdir(base_path):
+    if not os.path.isdir(base_path):  # noqa: PTH112
         msg = "Specified base_path cannot be found."
         raise ValueError(msg)
 
@@ -140,25 +146,22 @@ def find_folders(
         msg = "Provide either a list, or None as folder_levels."
         raise ValueError(msg)
 
-    if platform.system() == "Windows":
-        path_sep = "\\"
-    else:
-        path_sep = "/"
+    path_sep = "\\" if platform.system() == "Windows" else "/"
 
     if depth is None:
-        data_pattern = os.path.join(base_path, "*" + path_sep)
+        data_pattern = os.path.join(base_path, "*" + path_sep)  # noqa: PTH118
     else:
-        data_pattern = os.path.join(base_path, depth * ("*" + path_sep))
-    matching_paths = glob.glob(data_pattern, recursive=False)
+        data_pattern = os.path.join(base_path, depth * ("*" + path_sep))  # noqa: PTH118
+    matching_paths = glob.glob(data_pattern, recursive=False)  # noqa: PTH207
 
-    path_structure = list()
+    path_structure = []
     for path_name in matching_paths:
-        path_structure.append(
+        path_structure.append(  # noqa: PERF401
             path_name.replace(base_path + path_sep, "").split(path_sep)
         )
 
-    matching_path_structure = list()
-    non_matching_path_structure = list()
+    matching_path_structure = []
+    non_matching_path_structure = []
     for sub_path in path_structure:
         if depth is None:
             if isinstance(sub_path, str):
