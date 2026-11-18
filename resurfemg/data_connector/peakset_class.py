@@ -3,12 +3,13 @@ Licensed under the Apache License, version 2.0. See LICENSE for details.
 
 This file contains data classes for standardized peak data storage and method
 automation.
-"""
+"""  # noqa: D205
 
 from typing import Literal
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike, NDArray
 
 from resurfemg.postprocessing.event_detection import (
     onoffpeak_baseline_crossing,
@@ -17,36 +18,59 @@ from resurfemg.postprocessing.event_detection import (
 
 
 class PeaksSet:
-    """Data class to store, and process peak information."""
+    """Data class to store, and process peak information.
+
+    Attributes
+    ----------
+    signal : NDArray[np.float64]
+        1-dimensional signal data
+    t_data : NDArray[np.float64]
+        time axis data
+    peak_df : pd.DataFrame
+        DataFrame containing peak information
+    """
 
     def __init__(
         self,
-        signal: np.ndarray,
-        t_data: np.ndarray,
-        peak_idxs: np.ndarray | list | None = None,
-    ):
+        signal: ArrayLike,
+        t_data: ArrayLike,
+        peak_idxs: ArrayLike | None = None,
+    ) -> None:
         """Initialize the PeaksSet.
 
-        Args:
-            signal (np.ndarray): 1-dimensional signal data
-            t_data (np.ndarray): time axis data
-            peak_idxs (np.ndarray | list | None): Indices of peaks
-        """
-        if isinstance(signal, np.ndarray):
-            self.signal = signal
-        else:
-            msg = "Invalid signal type: 'signal_type'."
-            raise ValueError(msg)
+        Parameters
+        ----------
+        signal : ArrayLike
+            1-dimensional signal data
+        t_data : ArrayLike
+            time axis data
+        peak_idxs : ArrayLike, optional
+            Indices of peaks
 
-        if isinstance(t_data, np.ndarray):
-            self.t_data = t_data
-        else:
-            msg = "Invalid t_data type: 't_data'."
-            raise ValueError(msg)
+        Raises
+        ------
+        TypeError
+            If signal or t_data is not an ArrayLike
+
+        """
+        try:
+            self.signal = np.asarray(signal, dtype=np.float64)
+        except (TypeError, ValueError) as e:
+            msg = f"Invalid signal type: 'signal_type'. Error: {e}"
+            raise TypeError(msg) from e
+
+        try:
+            self.t_data = np.asarray(t_data, dtype=np.float64)
+        except (TypeError, ValueError) as e:
+            msg = f"Invalid t_data type: 't_data'. Error: {e}"
+            raise TypeError(msg) from e
 
         if peak_idxs is None:
             peak_idxs = np.array([])
-        elif isinstance(peak_idxs, np.ndarray) and len(np.array(peak_idxs).shape) == 1:
+        elif (
+            isinstance(peak_idxs, np.ndarray)
+            and len(np.array(peak_idxs).shape) == 1
+        ):
             pass
         elif isinstance(peak_idxs, list):
             peak_idxs = np.array(peak_idxs)
@@ -55,56 +79,62 @@ class PeaksSet:
             raise ValueError(msg)
 
         self.peak_df = pd.DataFrame(data=peak_idxs, columns=["peak_idx"])
-        self.quality_values_df = pd.DataFrame(data=peak_idxs, columns=["peak_idx"])
-        self.quality_outcomes_df = pd.DataFrame(data=peak_idxs, columns=["peak_idx"])
+        self.quality_values_df = pd.DataFrame(
+            data=peak_idxs, columns=["peak_idx"]
+        )
+        self.quality_outcomes_df = pd.DataFrame(
+            data=peak_idxs, columns=["peak_idx"]
+        )
         self.time_products = None
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.peak_df)
 
-    def __getitem__(self, key: str):
+    def __getitem__(self, key: str) -> NDArray[np.float64]:
         return self.peak_df[key].to_numpy()
 
-    def __str__(self):
+    def __str__(self) -> str:
         return str(self.peak_df)
 
-    def keys(self):
+    def keys(self) -> pd.Index:
         """Return the column names of the peak DataFrame."""
         return self.peak_df.keys()
 
     def detect_on_offset(
         self,
-        baseline: np.ndarray | None = None,
+        baseline: NDArray[np.float64] | None = None,
         method: Literal[
             "default", "baseline_crossing", "slope_extrapolation"
         ] = "default",
-        fs: float | None = None,
+        fs: int | None = None,
         slope_window_s: int | None = None,
     ) -> None:
         """Detect the peak on- and offsets.
 
         See postprocessing.event_detection submodule.
 
-        Args:
-            baseline (np.ndarray | None): The baseline signal. (Default value = None)
-            method (str): The method to use for detection. Possible values are
-                "default", "baseline_crossing", and "slope_extrapolation".
-                (Default value = "default")
-            fs (float | None): The sampling rate. (Default value = None)
-            slope_window_s (int | None): The window size for slope calculation.
-                (Default value = None)
+        Parameters
+        ----------
+        baseline : NDArray[np.float64], optional
+            The baseline signal. Defaults to zero-baseline.
+        method : str, optional, default="default"
+            The method to use for detection. Possible values are `"default"`,
+            `"baseline_crossing"`, and `"slope_extrapolation"`.
+        fs : int, optional
+            The sampling rate. Required if `method` is `"slope_extrapolation"`.
+        slope_window_s : int, optional
+            The window size in seconds for slope calculation. Required if
+            `method` is `"slope_extrapolation"`.
 
-        Returns:
-            None: None
         """
         if baseline is None:
             baseline = np.zeros(self.signal.shape)
 
         peak_idxs = self.peak_df["peak_idx"].to_numpy()
 
-        if method == "default" or method == "baseline_crossing":
-            (start_idxs, end_idxs, _, _, valid_list) = onoffpeak_baseline_crossing(
-                self.signal, baseline, peak_idxs
+        if method in {"default", "baseline_crossing"}:
+            (start_idxs, end_idxs, _, _, valid_list) = (
+                onoffpeak_baseline_crossing(self.signal, baseline, peak_idxs)
             )
 
         elif method == "slope_extrapolation":
@@ -116,8 +146,10 @@ class PeaksSet:
                 # TODO Insert valid default slope window
                 slope_window_s = fs // 5
 
-            (start_idxs, end_idxs, _, _, valid_list) = onoffpeak_slope_extrapolation(
-                self.signal, fs, peak_idxs, slope_window_s
+            (start_idxs, end_idxs, _, _, valid_list) = (
+                onoffpeak_slope_extrapolation(
+                    self.signal, fs, peak_idxs, slope_window_s
+                )
             )
         else:
             msg = "Detection algorithm does not exist."
@@ -138,16 +170,17 @@ class PeaksSet:
         existing entries.
         -----------------------------------------------------------------------
 
-        Args:
-          tests_df_new(pandas.DataFrame): Dataframe of test parameters per peak
-
-        Returns:
-          None: None
+        Parameters
+        ----------
+        tests_df_new : pandas.DataFrame
+            Dataframe of test parameters per peak
 
         """
         if self.quality_values_df is not None:
             df_old = self.quality_values_df
-            pre_existing_keys = list(set(tests_df_new.keys()) & set(df_old.keys()))
+            pre_existing_keys = list(
+                set(tests_df_new.keys()) & set(df_old.keys())
+            )
             df_old = df_old.drop(columns=pre_existing_keys)
             tests_df_merge = df_old.merge(
                 tests_df_new, left_index=True, right_index=True
@@ -168,16 +201,17 @@ class PeaksSet:
         in self.quality_outcomes_df.
         -----------------------------------------------------------------------
 
-        Args:
-          tests_df_new(pandas.DataFrame): Dataframe of passed tests per peak
-
-        Returns:
-          None: None
+        Parameters
+        ----------
+        tests_df_new : pandas.DataFrame
+             Dataframe of passed tests per peak
 
         """
         if self.quality_outcomes_df is not None:
             df_old = self.quality_outcomes_df
-            pre_existing_keys = list(set(tests_df_new.keys()) & set(df_old.keys()))
+            pre_existing_keys = list(
+                set(tests_df_new.keys()) & set(df_old.keys())
+            )
             df_old = df_old.drop(columns=pre_existing_keys)
             tests_df_merge = df_old.merge(
                 tests_df_new, left_index=True, right_index=True
@@ -193,25 +227,24 @@ class PeaksSet:
 
         test_keys = list(tests_df_new.keys())
         test_keys.pop(test_keys.index("peak_idx"))
-        passed_tests = np.all(tests_df_new.loc[:, test_keys].to_numpy(), axis=1)
+        passed_tests = np.all(
+            tests_df_new.loc[:, test_keys].to_numpy(), axis=1
+        )
         self.peak_df["valid"] = passed_tests
 
-    def sanitize(self):
-        """Delete invalid peak entries (self.peak_df['valid'] is False) from
+    def sanitize(self) -> None:
+        """Remove invalid peaks from the peak DataFrame and quality DataFrames.
+
+        Delete invalid peak entries (self.peak_df['valid'] is False) from
         self.peak_df, self.quality_values_df, and self.quality_outcomes_df.
         -----------------------------------------------------------------------
-
-        Args:
-
-        Returns:
-          None: None
 
         """
         valid_idxs = self.peak_df["valid"].to_numpy()
         self.peak_df = self.peak_df.loc[valid_idxs].reset_index(drop=True)
-        self.quality_outcomes_df = self.quality_outcomes_df.loc[valid_idxs].reset_index(
-            drop=True
-        )
-        self.quality_values_df = self.quality_values_df.loc[valid_idxs].reset_index(
-            drop=True
-        )
+        self.quality_outcomes_df = self.quality_outcomes_df.loc[
+            valid_idxs
+        ].reset_index(drop=True)
+        self.quality_values_df = self.quality_values_df.loc[
+            valid_idxs
+        ].reset_index(drop=True)
