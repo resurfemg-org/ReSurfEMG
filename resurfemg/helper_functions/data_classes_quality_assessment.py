@@ -4,18 +4,20 @@ Licensed under the Apache License, version 2.0. See LICENSE for details.
 This file contains the quality assessment methods for data classes.
 """  # noqa: D205
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import pandas as pd
 
-from resurfemg.data_connector.data_classes import TimeSeries
-from resurfemg.data_connector.peakset_class import PeaksSet
 from resurfemg.postprocessing import quality_assessment as qa
 
 CUTOFF_OPTIONS_TYPE = Literal["tolerant", "strict"]
 CUTOFF_DICT_TYPE = dict[str, float]
 PARAMETER_NAMES_TYPE = dict[str, str]
+
+if TYPE_CHECKING:
+    from resurfemg.data_connector.data_classes import TimeSeries  # noqa: TC004
+    from resurfemg.data_connector.peakset_class import PeaksSet  # noqa: TC004
 
 
 def initialize_emg_tests(  # noqa: C901, PLR0912
@@ -1290,13 +1292,11 @@ def test_linked_peak_sets(
     peak_set_name : str
         PeaksSet name in timeseries.peaks dict
     linked_timeseries : TimeSeries
-        the TimeSeries object with with the
-        linked peaks set to be tested
+        the TimeSeries object with with the linked peaks set to be tested
     linked_peak_set_name : str
         PeaksSet name in linked_timeseries.peaks dict
     parameter_names : dict
-        Optionally refer to custom parameter names for
-        default PeaksSet
+        Optionally refer to custom parameter names for default PeaksSet
     cutoff : dict or str
         Cut-off criteria for passing the tests 'tolerant' and
         'strict' can also be provided to use the values from Warnaar et al.
