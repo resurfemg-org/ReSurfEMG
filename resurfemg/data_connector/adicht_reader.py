@@ -21,11 +21,12 @@ from prettytable import PrettyTable
 
 from resurfemg.helper_functions.math_operations import get_dict_key_where_value
 
-if TYPE_CHECKING:
-    from adi.read import File as AdiFile
+
 
 if platform.system() == "Windows":
     import adi
+    if TYPE_CHECKING:
+        from adi.read import File as AdiFile
 
 
 class AdichtReader:
