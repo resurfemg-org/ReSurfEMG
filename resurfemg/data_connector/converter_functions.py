@@ -44,6 +44,7 @@ def _load_by_extension(
             resample_channels=kwargs.get("resample_channels"),
             verbose=v,
         ),
+        "txt": load_biopac_txt,
     }
 
     if verbose:
@@ -456,6 +457,122 @@ def poly5unpad(to_be_read: PATH_LIKE) -> NDArray[np.float64]:
     read_object = Poly5Reader(str(to_be_read))
     sample_number = read_object.num_samples
     return read_object.samples[:, :sample_number]
+
+
+def load_biopac_txt(path: str) -> tuple[pd.DataFrame, dict]:
+    """Load a Biopac/AcqKnowledge tab-delimited ``.txt`` export.
+
+    The header looks like::
+        Paw_EMG.gtl
+        0.5 msec/sample
+        3 channels
+        Paw - TSD104A - Blood Pressure, DA100C
+        cmH2O
+        EMGdi - EMG100C
+        mV
+        EMGps - EMG100C
+        mV
+        CH1<TAB>CH2<TAB>CH3
+        3571881<TAB>3571887<TAB>3571887
+        <numeric data rows...>
+
+    i.e. a title line, a ``msec/sample`` sampling-interval line, a
+    ``N channels`` line, then two lines per channel (label, unit), a ``CHn``
+    column header, a per-channel sample-count row, and finally the samples.
+    Returns the same ``(array, dataframe, metadata)``-shaped dict as
+    :meth:`ReSurfEMG.load`, with ``array`` channel-major
+    ``(n_channels, n_samples)`` and ``metadata["fs"]`` populated.
+
+    Fluxmed header:
+        FluxView - FluxMed acquisition system
+        Signal file
+        Serial Number	:
+        SW version:	1.35h-OX-CO2	File version:	1.15
+        Sampling rate:	256 Hz
+        Time	Flow	Volume	Paw	Pes	Ptpulm	Pga	Ptdiaf	CO2
+        Sec	l/min	ml	cmH2O	cmH2O	cmH2O	cmH2O	cmH2O	mmHg
+            <numeric data rows...>
+
+    """
+    with Path.open(Path(path), encoding="utf-8", errors="replace") as handle:
+        header: list[str] = [handle.readline().rstrip("\n") for _ in range(7)]
+
+    recording_name = header[0].strip()
+    if "EMG" in recording_name:
+        time_delta, time_unit = (
+            float(header[1].split()[0]),
+            header[1].split()[1],
+        )
+        fs = (
+            1000.0 / time_delta
+            if time_unit.lower() == "msec/sample"
+            else 1.0 / time_delta
+        )
+        n_channels = int(header[2].split()[0])
+
+        labels: list[str] = []
+        units: list[str] = []
+        with Path.open(
+            Path(path), encoding="utf-8", errors="replace"
+        ) as handle:
+            for _ in range(3):
+                handle.readline()
+            for _ in range(n_channels):
+                label_line = handle.readline().rstrip("\n")
+                unit_line = handle.readline().rstrip("\n")
+                # "Paw - TSD104A - Blood Pressure, DA100C" -> "Paw"
+                labels.append(label_line.split(" - ")[0].strip())
+                units.append(unit_line.strip())
+            column_header = [
+                name.strip()
+                for name in handle.readline().rstrip("\n").split("\t")
+            ]
+        skiprows = 3 + 2 * n_channels + 2
+        decimal = "."
+        first_column = column_header[0] if column_header else ""
+        has_time_column = bool(
+            first_column
+        ) and not first_column.upper().startswith("CH")
+        first_channel_column = 1 if has_time_column else 0
+    else:
+        fs = float(header[4].split()[2])
+        n_channels = len(header[5].split())
+        column_header = labels = [
+            name.strip() for name in header[5].split()
+        ]  # first column is time
+        units = [name.strip() for name in header[6].split()]
+        decimal = ","
+        skiprows = 7
+        first_channel_column = 0
+        has_time_column = False
+        first_column = 0
+
+    # 3 title/rate/channel lines + 2 lines per channel + column-header row
+    # + per-channel sample-count row precede the numeric samples.
+    dataframe = pd.read_csv(
+        path,
+        sep="\t",
+        skiprows=skiprows,
+        names=labels,
+        usecols=range(first_channel_column, first_channel_column + n_channels),
+        engine="c",
+        decimal=decimal,
+    )
+    array = dataframe.to_numpy(
+        dtype=float
+    ).T  # channel-major (n_channels, n_samples)
+    metadata = {
+        "fs": fs,
+        "labels": labels,
+        "units": units,
+        "file_name": Path(path).name,
+        "file_dir": str(Path(path).parent),
+        "file_extension": "txt",
+        "recording_name": recording_name,
+    }
+    if has_time_column:
+        metadata["skipped_time_column"] = first_column
+    return dataframe, metadata
 
 
 def matlab5_jkmn_to_array(file_name: PATH_LIKE) -> NDArray[np.float64]:
