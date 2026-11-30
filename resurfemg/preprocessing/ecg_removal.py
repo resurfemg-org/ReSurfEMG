@@ -752,7 +752,9 @@ def wavelet_denoising(
         return gate_windows
 
     def threshold_wavelets(
-        data: NDArray[np.float64], hard_thresholding: bool, threshold: float
+        data: NDArray[np.float64],
+        hard_thresholding: bool,
+        threshold: NDArray[np.float64],
     ) -> NDArray[np.float64]:
         """Apply thresholding to data based on 'soft' or 'hard' option.
 
@@ -790,7 +792,7 @@ def wavelet_denoising(
     pow_2_n = 2**n
     n_samp = len(emg_raw)
     n_samp_extended = int(np.ceil(n_samp / pow_2_n) * pow_2_n)
-    zero_padding = np.zeros(n_samp_extended - n_samp)
+    zero_padding = np.zeros(n_samp_extended - n_samp).astype(np.bool_)
     emg_raw_zero_padded = np.concatenate((emg_raw, zero_padding))
     gate_bool_array = np.concatenate(
         (gate_bool_array, zero_padding), dtype=np.bool_
@@ -815,7 +817,7 @@ def wavelet_denoising(
     wxd = np.array(wav_dec_unpacked)
 
     for k in range(n):
-        threshold = float(fixed_threshold * s[k, :])
+        threshold = fixed_threshold * s[k, :]
         thresholds[k, :] = threshold
         wxd[k, 1, :] = threshold_wavelets(
             wav_dec_unpacked[k, 1, :], hard_thresholding, threshold
