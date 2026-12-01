@@ -41,6 +41,7 @@ dependencies = [
     'prettytable>=3.12.0',
     "statsmodels>=0.13.5",
     'anywidget',
+    'hdf5storage',
 ]
 
 
@@ -70,7 +71,7 @@ dev = ['pytest',
        'sphinx',
        'twine',
        'ruff',
-       'hdf5storage',]
+       ]
 
 [tool.setuptools.packages.find]
 include = ["resurfemg*"]
