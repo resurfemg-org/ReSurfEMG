@@ -2,7 +2,9 @@
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
 This file contains the quality assessment methods for data classes.
-"""  # noqa: D205
+"""
+
+from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
@@ -16,8 +18,8 @@ CUTOFF_DICT_TYPE = dict[str, float]
 PARAMETER_NAMES_TYPE = dict[str, str]
 
 if TYPE_CHECKING:
-    from resurfemg.data_connector.data_classes import TimeSeries  # noqa: TC004
-    from resurfemg.data_connector.peakset_class import PeaksSet  # noqa: TC004
+    from resurfemg.data_connector.data_classes import TimeSeries
+    from resurfemg.data_connector.peakset_class import PeaksSet
 
 
 def initialize_emg_tests(  # noqa: C901, PLR0912
@@ -147,14 +149,10 @@ def initialize_emg_tests(  # noqa: C901, PLR0912
                 if test not in cutoff:
                     raise KeyError("No cut-off value provided for: " + test)
                 if isinstance(cutoff, float):
-                    raise ValueError(
-                        "Invalid cut-off value provided for: " + test
-                    )
+                    raise ValueError("Invalid cut-off value provided for: " + test)
 
         if "aub" not in skip_tests and "aub_window_s" not in cutoff:
-            raise KeyError(
-                "No area under the baseline window provided for: " + test
-            )
+            raise KeyError("No area under the baseline window provided for: " + test)
         if "relative_aub" not in skip_tests:
             if "relative_aub_percentile" not in cutoff:
                 msg_0 = (
@@ -177,9 +175,7 @@ def initialize_emg_tests(  # noqa: C901, PLR0912
             ]
             for _param in _params:
                 if ("relative_etp_" + _param) not in cutoff:
-                    msg_0 = (
-                        f"No relative_etp_{_param} provided for: relative_aub"
-                    )
+                    msg_0 = f"No relative_etp_{_param} provided for: relative_aub"
                     raise KeyError(msg_0)
 
     if parameter_names is None:
@@ -252,13 +248,10 @@ def test_interpeak_distance(
     """
     if parameter_names["ecg"] not in timeseries.peaks:
         msg = (
-            "ECG peaks not determined, but required for interpeak"
-            " distance evaluation."
+            "ECG peaks not determined, but required for interpeak distance evaluation."
         )
         raise ValueError(msg)
-    ecg_peaks = (
-        timeseries.peaks[parameter_names["ecg"]].peak_df["peak_idx"].to_numpy()
-    )
+    ecg_peaks = timeseries.peaks[parameter_names["ecg"]].peak_df["peak_idx"].to_numpy()
     valid_interpeak = qa.interpeak_dist(
         ecg_peak_idxs=ecg_peaks,
         emg_peak_idxs=peak_set.peak_df["peak_idx"].to_numpy(),
@@ -473,9 +466,7 @@ def test_curve_fits(
         raise ValueError(msg)
 
     if "start_idx" not in peak_set.peak_df.columns:
-        msg = (
-            "start_idxs not determined, but required for  curve fit evaluaton."
-        )
+        msg = "start_idxs not determined, but required for  curve fit evaluaton."
         raise ValueError(msg)
     if "end_idx" not in peak_set.peak_df.columns:
         msg = "end_idxs not determined, but required for  curve fit evaluaton."
@@ -489,9 +480,7 @@ def test_curve_fits(
         end_idxs=peak_set.peak_df["end_idx"].to_numpy(),
         signal=peak_set.signal,
         fs=timeseries.param["fs"],
-        time_products=peak_set.peak_df[
-            parameter_names["time_product"]
-        ].to_numpy(),
+        time_products=peak_set.peak_df[parameter_names["time_product"]].to_numpy(),
         bell_window_s=int(cutoff["bell_window_s"]),
         bell_threshold=cutoff["curve_fit"],
     )
@@ -592,9 +581,7 @@ def test_relative_etp(
         msg = "ETPs not determined, but required for curve fit evaluaton."
         raise ValueError(msg)
     valid_etps = qa.detect_extreme_time_products(
-        time_products=peak_set.peak_df[
-            parameter_names["time_product"]
-        ].to_numpy(),
+        time_products=peak_set.peak_df[parameter_names["time_product"]].to_numpy(),
         upper_percentile=cutoff["relative_etp_upper_percentile"],
         upper_factor=cutoff["relative_etp_upper_factor"],
         lower_percentile=cutoff["relative_etp_lower_percentile"],
@@ -694,9 +681,7 @@ def initialize_pocc_tests(
             if test not in skip_tests:
                 for test_crit in tests_crit[test]:
                     if test_crit not in cutoff:
-                        raise KeyError(
-                            "No cut-off value provided for: " + test
-                        )
+                        raise KeyError("No cut-off value provided for: " + test)
 
     if parameter_names is None:
         parameter_names = {}
@@ -821,10 +806,7 @@ def test_pocc_upslope(
 
     """
     if "end_idx" not in peak_set.peak_df.columns:
-        msg = (
-            "Pocc end_idx not determined, but required for Pocc "
-            "upslope evaluaton."
-        )
+        msg = "Pocc end_idx not determined, but required for Pocc upslope evaluaton."
         raise ValueError(msg)
     if parameter_names["time_product"] not in peak_set.peak_df.columns:
         msg = "PTPs not determined, but required for Pocc upslope evaluaton."
@@ -952,9 +934,7 @@ def initialize_linked_peaks_tests(  # noqa: PLR0912
             if test not in skip_tests:
                 for crit in tests_crit[test]:
                     if crit not in cutoff:
-                        raise KeyError(
-                            "No cut-off value provided for: " + test
-                        )
+                        raise KeyError("No cut-off value provided for: " + test)
 
     if parameter_names is None:
         parameter_names = {}
@@ -1181,9 +1161,7 @@ def test_emg_quality(
         )
 
     if "relative_aub" not in skip_tests:
-        quality_outcomes_df = test_relative_aub(
-            peak_set, quality_outcomes_df, cutoff
-        )
+        quality_outcomes_df = test_relative_aub(peak_set, quality_outcomes_df, cutoff)
 
     if "relative_etp" not in skip_tests:
         quality_outcomes_df = test_relative_etp(
@@ -1325,16 +1303,14 @@ def test_linked_peak_sets(
     ) = output
 
     if "fraction_emg_breaths" not in skip_tests:
-        quality_outcomes_df, quality_values_df = (
-            test_fraction_detected_breaths(
-                native_peak_set,
-                linked_timeseries,
-                quality_outcomes_df,
-                quality_values_df,
-                n_peaks,
-                cutoff,
-                parameter_names,
-            )
+        quality_outcomes_df, quality_values_df = test_fraction_detected_breaths(
+            native_peak_set,
+            linked_timeseries,
+            quality_outcomes_df,
+            quality_values_df,
+            n_peaks,
+            cutoff,
+            parameter_names,
         )
 
     if "event_timing" not in skip_tests:

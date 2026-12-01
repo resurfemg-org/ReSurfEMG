@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import scipy.io as sio
+import hdf5storage
 from numpy.typing import NDArray
 
 from resurfemg.data_connector.tmsisdk_lite import Poly5Reader
@@ -32,7 +32,12 @@ def _load_by_extension(
         file_ext = "adi"
     loaders = {
         "poly5": load_poly5,
-        "mat": lambda fp, v: load_mat(fp, kwargs.get("key_name", ""), v),
+        "mat": lambda fp, v: load_mat(
+            file_path=fp,
+            key_name=kwargs.get("key_name", ""),
+            record_idx=kwargs.get("record_idx"),
+            verbose=v,
+        ),
         "csv": lambda fp, v: load_csv(
             fp, kwargs.get("force_col_reading", False), v
         ),
@@ -121,8 +126,8 @@ def load_file(
     def _select_specific_channels(
         data_df: pd.DataFrame, metadata: dict, verbose: bool
     ) -> None:
-        channel_idxs = np.asarray(
-            kwargs.get("channel_idxs", list(range(data_df.shape[1])))
+        channel_idxs = kwargs.get(
+            "channel_idxs", list(range(data_df.shape[1]))
         )
         if not all(
             isinstance(idx, int) and 0 <= idx < data_df.shape[1]
@@ -130,6 +135,7 @@ def load_file(
         ):
             msg = "channel_idxs should be a list of ints"
             raise TypeError(msg)
+        channel_idxs = np.asarray(channel_idxs, dtype=int)
         data_df = data_df.iloc[:, channel_idxs]
         metadata["channel_idxs"] = channel_idxs
         for item in ["labels", "units"]:
@@ -209,7 +215,10 @@ def load_poly5(
 
 
 def load_mat(
-    file_path: PATH_LIKE, key_name: str, verbose: bool = True
+    file_path: PATH_LIKE,
+    key_name: str,
+    verbose: bool = True,
+    record_idx: int | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Load a .mat file as a pandas DataFrame and extract metadata.
 
@@ -225,7 +234,8 @@ def load_mat(
         Key name for .mat files
     verbose : bool, optional, default = True
         Print verbose output (Default value = True)
-
+    record_idx : int | None, optional, default = None
+        Index of the record to load (Default value = None)
 
     Returns
     -------
@@ -237,7 +247,10 @@ def load_mat(
     """
     if verbose:
         print("Loading .mat ...")
-    mat_dict = sio.loadmat(file_path, mdict=None, appendmat=False)
+    mat_dict = hdf5storage.loadmat(file_path, mdict=None, appendmat=False)
+    if record_idx is not None:
+        mat_dict = mat_dict[f"record_{record_idx}"]
+    metadata = mat_dict.get("metadata", {})
     if verbose:
         print("Loaded .mat, extracting data ...")
     if isinstance(key_name, str):
@@ -252,7 +265,7 @@ def load_mat(
         msg = "No key_name provided."
         raise TypeError(msg)
 
-    return data_df, {}
+    return data_df, metadata
 
 
 def _has_header(file_path: PATH_LIKE, nrows: int = 20) -> bool:
@@ -593,7 +606,7 @@ def matlab5_jkmn_to_array(file_name: PATH_LIKE) -> NDArray[np.float64]:
         Arrayed data
 
     """
-    file = sio.loadmat(str(file_name), mdict=None, appendmat=False)
+    file = hdf5storage.loadmat(str(file_name), mdict=None, appendmat=False)
     arrayed = np.rot90(file["data_emg"])
     output_copy = arrayed.copy()
     arrayed[4] = output_copy[0]
