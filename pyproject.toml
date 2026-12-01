@@ -40,6 +40,7 @@ dependencies = [
     'adi-reader>=0.0.13',
     'prettytable>=3.12.0',
     "statsmodels>=0.13.5",
+    'anywidget',
 ]
 
 
@@ -68,7 +69,8 @@ dev = ['pytest',
        'ipympl',
        'sphinx',
        'twine',
-       'ruff',]
+       'ruff',
+       'hdf5storage',]
 
 [tool.setuptools.packages.find]
 include = ["resurfemg*"]
