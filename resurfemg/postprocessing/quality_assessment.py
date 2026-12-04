@@ -1,9 +1,12 @@
-"""Copyright 2022 Netherlands eScience Center and University of Twente
+"""Assess the quality of detected peaks and signals.
+
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions to determine peak and signal quality from
-preprocessed EMG arrays.
-"""  # noqa: D205
+Quality criteria for occlusion pressures, time products, bell-curve
+shape, event timing and breath detection, mostly following Warnaar et
+al. (2024).
+"""
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -20,29 +23,27 @@ def snr_pseudo(
     baseline: ArrayLike,
     fs: int,
 ) -> NDArray[np.float64]:
-    """Compute the approximate SNR of the signal relative to baseline.
+    """Estimate the signal-to-noise ratio (SNR) of each peak.
 
-    Approximate the signal-to-noise ratio (SNR) of the signal based
-    on the peak height relative to the baseline.
+    The SNR is the signal value at each peak divided by the median
+    baseline within ``fs`` samples (1 s) on each side of the peak.
 
     Parameters
     ----------
     src_signal : ArrayLike
-        Signal to evaluate
+        1-D signal, e.g. an EMG envelope.
     peaks : ArrayLike
-        list of individual peak indices
+        Sample indices of the peaks.
     baseline : ArrayLike
-        Baseline signal to evaluate SNR to.
+        Baseline of ``src_signal``, same length.
     fs : int
-        sampling rate
-    src_signal : ArrayLike
-
+        Sampling rate in Hz; also the half-width of the baseline window
+        in samples.
 
     Returns
     -------
-    snr_peaks: NDArray[np.float64]
-        the SNR per peak
-
+    NDArray[np.float64]
+        SNR per peak.
     """
     peaks = np.asarray(peaks)
     src_signal = np.asarray(src_signal)
@@ -71,38 +72,45 @@ def pocc_quality(
     """Evaluate the quality of occlusion pressure peaks (Poccs).
 
     Evaluation of occlusion pressure (Pocc) quality, in accordance with Warnaar
-    et al. (2024). Poccs are labelled invalid if too many negative deflections
-    happen in the upslope (first decile < 0), or if the upslope is to steep
-    (high absolute or relative 9th decile), indicating occlusion release before
-    the patient's inspiriratory effort has ended.
+    et al. (2024). Poccs are labelled invalid if:
+    - too many negative deflections happen in the upslope
+        (the 10th percentile of the upslope < ``dp_up_10_threshold``)
+    - the upslope is too steep
+        (the 90th percentile of the upslope > ``dp_up_90_threshold``)
+    - the upslope is too steep relative to the pressure-time product
+        (the ratio of the 90th percentile of the upslope to the square root
+        of the pressure-time product) > ``dp_up_90_norm_threshold``),
+    A steep upslope suggests the occlusion was released before the
+    patient's inspiratory effort ended. The differences are per sample,
+    so the thresholds depend on the sampling rate.
 
     Parameters
     ----------
     p_vent_signal : ArrayLike
-        Airway pressure signal
+        Airway pressure, e.g. in cmH2O.
     pocc_peaks : ArrayLike
-        list of individual peak indices
+        Sample index of each Pocc nadir (the negative pressure peak).
     pocc_ends : ArrayLike
-        list of individual peak end indices
+        Sample index of the end of each Pocc.
     ptp_occs : ArrayLike
-        list of pressure-time product values per peak
-    dp_up_10_threshold : float, optional, default=0.0
-        Minimum first decile of upslope after the (negative) occlusion pressure
-        peak
-    dp_up_90_threshold : float, optional, default=2.0
-        Maximum 9th decile of upslope after the (negative) occlusion pressure
-        peak
-    dp_up_90_norm_threshold : float, optional, default=0.8
-        Maximum 9th decile of upslope after the (negative) occlusion pressure
-        peak
+        Pressure-time product of each Pocc.
+    dp_up_10_threshold : float, optional
+        The 10th percentile of the upslope differences must exceed
+        this, in pressure units per sample. Default is 0.
+    dp_up_90_threshold : float, optional
+        Maximum 90th percentile of the upslope differences, in pressure
+        units per sample. Default is 2.
+    dp_up_90_norm_threshold : float, optional
+        Maximum 90th percentile divided by ``sqrt(ptp_occs)``. Default
+        is 0.8.
 
     Returns
     -------
-    valid_poccs: NDArray[np.bool_]
-        boolean list of valid Pocc peaks
-    criteria_matrix: NDArray[np.float64]
-        matrix of the three criteria used to evaluate Pocc quality
-
+    valid_poccs : NDArray[np.bool_]
+        True for valid Poccs.
+    criteria_matrix : NDArray[np.float64]
+        Shape ``(3, n_poccs)``: 10th percentile, 90th percentile and
+        normalized 90th percentile per Pocc.
     """
     pocc_peaks = np.asarray(pocc_peaks, dtype=int)
     pocc_ends = np.asarray(pocc_ends, dtype=int)
@@ -141,24 +149,24 @@ def interpeak_dist(
 ) -> bool:
     """Evaluate the interpeak distance between ECG and EMG peaks.
 
-    Calculate the median interpeak distances for ECG and EMG and check if their
-    ratio is above the given threshold, i.e. if cardiac frequency is higher
-    than respiratory frequency (True).
+    Compares the median interval between EMG peaks with the median
+    interval between ECG peaks. A ratio of at least ``threshold`` means
+    the respiratory rate is lower than the heart rate, as expected.
 
     Parameters
     ----------
     ecg_peak_idxs : ArrayLike
-        Indices of ECG peaks
+        Sample indices of the ECG peaks.
     emg_peak_idxs : ArrayLike
-        Indices of EMG peaks
-    threshold : float, optional, default=1.1
-        The threshold value to compare against. Default is 1.1
+        Sample indices of the EMG peaks, at the same sampling rate.
+    threshold : float, optional
+        Minimum ratio of median EMG interval to median ECG interval.
+        Default is 1.1.
 
     Returns
     -------
-    valid_interpeak: bool
-        Boolean value if the interpeak distance is valid
-
+    bool
+        True if the ratio is at least ``threshold``.
     """
     ecg_peak_idxs = np.asarray(ecg_peak_idxs, dtype=int)
     emg_peak_idxs = np.asarray(emg_peak_idxs, dtype=int)
@@ -173,7 +181,7 @@ def interpeak_dist(
     # Check if each median interpeak distance is above the threshold
     t_delta_relative = t_delta_emg_med / t_delta_ecg_med
 
-    return t_delta_relative >= threshold
+    return bool(t_delta_relative >= threshold)
 
 
 def percentage_under_baseline(
@@ -190,35 +198,44 @@ def percentage_under_baseline(
     """Calculate the percentage area under the baseline.
 
     Calculate the percentage area under the baseline, in accordance with
-    Warnaar et al. (2024).
+    Warnaar et al. (2024). For each peak, the percentage is
+    ``100 * AUB / (time product + AUB)``, computed with
+    :func:`resurfemg.postprocessing.features.time_product` and
+    :func:`resurfemg.postprocessing.features.area_under_baseline`. A
+    peak is valid if its percentage is at most ``aub_threshold``.
 
     Parameters
     ----------
     signal : ArrayLike
-        signal in which the peaks are detected
+        1-D signal in which the peaks were detected.
     fs : int
-        sampling frequency
+        Sampling rate in Hz.
     peak_idxs : ArrayLike
-        list of individual peak indices
+        Sample index of each peak.
     start_idxs : ArrayLike
-        list of individual peak start indices
+        Start index of each peak.
     end_idxs : ArrayLike
-        list of individual peak end indices
+        End index (inclusive) of each peak.
     baseline : ArrayLike
-        running baseline of the signal
-    aub_window_s : int, optional
-        number of samples before and after peak_idxs to look for the nadir.
-        Defaults to 5 * fs.
-    ref_signal : ArrayLike, optional
-        signal in which the nadir is searched. Defaults to the input signal.
-    aub_threshold : float, optional, default=40.0
-        maximum aub error percentage for a peak
+        Baseline of ``signal``, same length.
+    aub_window_s : int | None, optional
+        Samples before and after each peak to search for the reference
+        level, despite the name. Default is None, which uses
+        ``5 * fs``.
+    ref_signal : ArrayLike | None, optional
+        Signal in which to search for the reference level. Default is
+        None, which uses ``signal``.
+    aub_threshold : float, optional
+        Maximum percentage for a valid peak. Default is 40.
 
     Returns
     -------
-    valid_timeproducts: NDArray[np.bool_]
-        boolean list of valid time products
-
+    valid_timeproducts : NDArray[np.bool_]
+        True where the percentage is at most ``aub_threshold``.
+    percentages_aub : NDArray[np.float64]
+        Percentage area under the baseline per peak.
+    y_refs : NDArray[np.float64]
+        Reference level per peak.
     """
     if aub_window_s is None:
         aub_window_s = 5 * fs
@@ -255,23 +272,26 @@ def detect_local_high_aub(
     threshold_percentile: float = 75.0,
     threshold_factor: float = 4.0,
 ) -> NDArray[np.bool_]:
-    """Detect local upward deflections in the area under the baseline.
+    """Flag peaks with an unusually high area under the baseline (AUB).
+
+    A peak is valid if its AUB is below ``threshold_factor`` times the
+    ``threshold_percentile`` percentile of all AUBs.
 
     Parameters
     ----------
     aubs : ArrayLike
-        List of area under the baseline values. See
-        `resurfemg.postprocessing.features.area_under_baseline`.
-    threshold_percentile : float, optional, default = 75.0
-        percentile for detecting high baseline
-    threshold_factor : float, optional, default = 4.0
-        multiplication factor for threshold_percentile
+        AUB per peak, see
+        :func:`resurfemg.postprocessing.features.area_under_baseline`.
+    threshold_percentile : float, optional
+        Percentile (0-100) used as the reference. Default is 75.
+    threshold_factor : float, optional
+        Multiple of the reference above which an AUB is too high.
+        Default is 4.
 
     Returns
     -------
-    valid_aubs: NDArray[np.bool_]
-        valid_aubs: Boolean list of aub values under threshold
-
+    NDArray[np.bool_]
+        True where the AUB is below the threshold.
     """
     aubs = np.asarray(aubs)
     threshold = threshold_factor * np.percentile(aubs, threshold_percentile)
@@ -287,26 +307,28 @@ def detect_extreme_time_products(
 ) -> NDArray[np.bool_]:
     """Detect extreme (high or low) time product values.
 
-    See `postprocessing.features.time_product`.
+    A time product is valid if it is below ``upper_factor`` times the
+    ``upper_percentile`` percentile and above ``lower_factor`` times
+    the ``lower_percentile`` percentile of all time products.
 
     Parameters
     ----------
     time_products : ArrayLike
-        List of time_productsvalues.
-    upper_percentile : float, optional, default = 95.0
-        percentile for detecting high time products
-    upper_factor : float, optional, default = 10.0
-        multiplication factor for upper_percentile
-    lower_percentile : float, optional, default = 5.0
-        percentile for detecting low time products
-    lower_factor : float, optional, default = 0.1
-        multiplication factor for lower_percentile
+        Time product per peak, see
+        :func:`resurfemg.postprocessing.features.time_product`.
+    upper_percentile : float, optional
+        Percentile (0-100) for the upper reference. Default is 95.
+    upper_factor : float, optional
+        Multiple of the upper reference. Default is 10.
+    lower_percentile : float, optional
+        Percentile (0-100) for the lower reference. Default is 5.
+    lower_factor : float, optional
+        Multiple of the lower reference. Default is 0.1.
 
     Returns
     -------
-    valid_etps: NDArray[np.bool_]
-        Boolean list of time product values within bounds
-
+    NDArray[np.bool_]
+        True where the time product is within bounds.
     """
     time_products = np.asarray(time_products)
     upper_threshold = upper_factor * np.percentile(
@@ -326,27 +348,26 @@ def detect_extreme_time_products(
 def detect_non_consecutive_manoeuvres(
     ventilator_breath_idxs: ArrayLike, manoeuvres_idxs: ArrayLike
 ) -> NDArray[np.bool_]:
-    """Detect manoeuvres with no supported breaths in between.
+    """Flag manoeuvres without a supported breath since the previous one.
 
-    Detect manoeuvres (for example Pocc) with no supported breaths
-    in between. Input are the ventilator breaths, to be detected with the
-    function post_processing.event_detecton.detect_supported_breaths
-    If no supported breaths are detected in between two manoeuvres,
-    valid_manoeuvres is 'True'.
-    Note: fs of both signals should be equal.
+    Two manoeuvres (e.g. Poccs) without a ventilator-supported breath
+    in between are consecutive, and the second one is invalid. The
+    first manoeuvre is always valid. Both index arrays must use the
+    same sampling rate.
 
     Parameters
     ----------
     ventilator_breath_idxs : ArrayLike
-        list of supported breath indices
+        Sample indices of supported breaths, e.g. from
+        ``event_detection.detect_ventilator_breath``.
     manoeuvres_idxs : ArrayLike
-        list of manoeuvres indices
+        Sample indices of the manoeuvres, in ascending order.
 
     Returns
     -------
-    valid_manoeuvres: NDArray[np.bool_]
-        Boolean list of valid manoeuvres
-
+    NDArray[np.bool_]
+        True for manoeuvres with at least one supported breath since
+        the previous manoeuvre.
     """
     manoeuvres_idxs = np.asarray(manoeuvres_idxs, dtype=int)
     consecutive_manoeuvres = np.zeros(len(manoeuvres_idxs), dtype=bool)
@@ -389,42 +410,50 @@ def evaluate_bell_curve_error(
 ]:
     """Calculate the bell-curve error of signal peaks.
 
-    Calculate the bell-curve error of signal peaks, in accordance with Warnaar
-    et al. (2024).
+    Assess how well each peak fits a bell curve., as in Warnaar et al. (2024).
+    For each peak, the signal minus its minimum within ``bell_window_s``
+    samples of the peak is fitted with ``math_operations.bell_curve``, with the
+    curve centre within 0.5 s of the peak. The bell error is the absolute area
+    between the signal and the fitted curve over the peak; a peak is valid if
+    this is at most ``bell_threshold`` percent of its time product.
+    Peaks shorter than 4 samples are extended to 4 samples for the fit.
 
     Parameters
     ----------
-    signal : ArrayLike
-        filtered signal
     peak_idxs : ArrayLike
-        list of peak indices
+        Sample index of each peak.
     start_idxs : ArrayLike
-        list of onsets indices
+        Start index of each peak.
     end_idxs : ArrayLike
-        list of offsets indices
+        End index (inclusive) of each peak.
+    signal : ArrayLike
+        1-D signal, e.g. an EMG envelope or airway pressure.
     fs : int
-        sampling rate
+        Sampling rate in Hz.
     time_products : ArrayLike
-        list of area under the curves per peak
-    bell_window_s : int, optional
-        number of samples before and after peak_idxs to look for the nadir.
-        Defaults to fs * 5.
-    bell_threshold : float, optional, default=40.0
-        maximum bell error percentage for a valid peak
+        Time product per peak, e.g. from
+        :func:`resurfemg.postprocessing.features.time_product`.
+    bell_window_s : int | None, optional
+        Samples before and after each peak to search for the minimum,
+        despite the name. Default is None, which uses ``5 * fs``.
+    bell_threshold : float, optional
+        Maximum bell error, in percent of the time product, for a valid
+        peak. Default is 40.
 
     Returns
     -------
-    valid_peak: NDArray[np.bool_]
-        boolean list of valid peaks
-    bell_error: NDArray[np.float64]
-        the calculated bell error per peak
-    percentage_bell_error: NDArray[np.float64]
-        the calculated bell error per peak as a percentage of the time product
-    y_min: NDArray[np.float64]
-        the calculated nadir per peak
-    fitted_parameters: NDArray[np.float64]
-        the fitted bell curve parameters per peak
-
+    valid_peak : NDArray[np.bool_]
+        True where the percentage bell error is at most
+        ``bell_threshold``.
+    bell_error : NDArray[np.float64]
+        Bell error per peak, in signal units times seconds; NaN if the
+        fit failed.
+    percentage_bell_error : NDArray[np.float64]
+        Bell error as a percentage of the time product.
+    y_min : NDArray[np.float64]
+        Signal minimum used as the fit offset, per peak.
+    fitted_parameters : NDArray[np.float64]
+        Fitted bell-curve parameters, shape ``(n_peaks, 3)``.
     """
     peak_idxs = np.asarray(peak_idxs, dtype=int)
     start_idxs = np.asarray(start_idxs, dtype=int)
@@ -507,28 +536,29 @@ def evaluate_event_timing(
     delta_min: float = 0.0,
     delta_max: float | None = None,
 ) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
-    """Verify the timing of two sets of events.
+    """Check that events in one set precede the paired events in another.
 
-    Evaluate whether the timing of the events in `t_events_1` preceeds the
-    events in `t_events_2` minimally by `delta_min` and maximally by
-    `delta_max`. `t_events_1` and `t_events_2` should be the same length.
+    For each pair, ``t_events_2 - t_events_1`` must be at least
+    ``delta_min`` and, if given, at most ``delta_max``.
 
     Parameters
     ----------
     t_events_1 : ArrayLike
-        Timing of the events that should happen first
+        Times of the events that should come first.
     t_events_2 : ArrayLike
-        Timing of the events that should happen second
-    delta_min : float, optional, default=0.0
-        The delta time event 1 should at least preceed event 2.
-    delta_max : float, optional
-        The delta time event 1 should maximally preceed event 2.
+        Times of the events that should come second, same length.
+    delta_min : float, optional
+        Minimum delay from event 1 to event 2. Default is 0.
+    delta_max : float | None, optional
+        Maximum delay from event 1 to event 2. Default is None, no
+        maximum.
 
     Returns
     -------
-    correct_timing: NDArray[np.bool_]
-        Boolean list of correct timing
-
+    correct_timing : NDArray[np.bool_]
+        True where the delay is within bounds.
+    delta_time : NDArray[np.float64]
+        Delay ``t_events_2 - t_events_1`` per pair.
     """
     delta_time = np.array(t_events_2) - np.array(t_events_1)
     min_crit = delta_time >= delta_min
@@ -546,27 +576,28 @@ def evaluate_respiratory_rates(
     rr_vent: float,
     min_fraction: float = 0.1,
 ) -> tuple[float, bool]:
-    """Evaluate the fraction of EMG breaths vs ventilatory respiratory rate.
+    """Compare the number of detected EMG breaths with the ventilator rate.
 
-    This function evaluates fraction of detected EMG breaths relative to the
-    ventilatory respiratory rate.
+    The detected fraction is the number of EMG breaths divided by the
+    number of breaths expected from ``rr_vent`` over ``t_emg``.
 
     Parameters
     ----------
     emg_breath_idxs : ArrayLike
-        EMG breath indices
+        Sample indices of the detected EMG breaths.
     t_emg : float
-        Recording time in seconds
+        Recording duration in seconds.
     rr_vent : float
-        ventilatory respiratory rate (breath/min)
-    min_fraction : float, optional, default=0.1
-        Required minimum detected fraction of EMG breaths
+        Ventilator respiratory rate in breaths per minute.
+    min_fraction : float, optional
+        Minimum detected fraction. Default is 0.1.
 
     Returns
     -------
-    detected_fraction: float
-        Fraction of detected EMG breaths
-
+    detected_fraction : float
+        Detected EMG breaths as a fraction of the expected number.
+    criterium_met : bool
+        True if ``detected_fraction`` is at least ``min_fraction``.
     """
     detected_fraction = float(
         len(np.asarray(emg_breath_idxs)) / (rr_vent * t_emg / 60)

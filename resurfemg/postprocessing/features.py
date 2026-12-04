@@ -1,8 +1,11 @@
-"""Copyright 2022 Netherlands eScience Center and University of Twente
+"""Extract breath features from preprocessed EMG and ventilator signals.
+
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions to extract features from preprocessed EMG arrays.
-"""  # noqa: D205
+Per-breath timing, slope, amplitude, time product and area under the
+baseline, plus respiratory rate and envelope signal-to-noise ratio.
+"""
 
 import warnings
 
@@ -19,23 +22,28 @@ def time_to_peak(
     start_idxs: ArrayLike,
     end_idxs: ArrayLike,
 ) -> tuple[NDArray[np.int_], NDArray[np.float64]]:
-    """Calculate the absolute and relative time to peak.
+    """Compute the time to peak of each breath.
+
+    The peak is the maximum of the smoothed envelope between each
+    start and end index.
 
     Parameters
     ----------
     emg_env : ArrayLike
-        a single lead EMG envelope
-    start_idxs : ArrayLike[int]
-        list of individual peak start indices
-    end_idxs : ArrayLike[int]
-        list of individual peak end indices
+        1-D EMG envelope.
+    start_idxs : ArrayLike
+        Start index of each breath.
+    end_idxs : ArrayLike
+        End index (exclusive) of each breath, same length as
+        ``start_idxs``.
 
     Returns
     -------
     abs_times : NDArray[np.int_]
-        absolute time-to-peak
+        Samples from start to peak.
     percent_times : NDArray[np.float64]
-        relative time-to-peak, in percentage of the peak duration
+        Time to peak as a fraction (0-1) of the breath duration,
+        despite the name.
     """
     start_idxs = np.asarray(start_idxs, dtype=int)
     end_idxs = np.asarray(end_idxs, dtype=int)
@@ -47,7 +55,7 @@ def time_to_peak(
     ):
         breath_arc = emg_env[start_idx:end_idx]
         smoothed_breath = running_smoother(breath_arc)
-        abs_times[idx] = smoothed_breath.argmax()
+        abs_times[idx] = int(np.argmax(smoothed_breath))
         percent_times[idx] = abs_times[idx] / len(breath_arc)
 
     return abs_times, percent_times
@@ -59,30 +67,30 @@ def pseudo_slope(
     end_idxs: ArrayLike,
     smoothing: bool = True,
 ) -> NDArray[np.float64]:
-    """Get the pseudo-slope of the take-off angle of the EMG signal.
+    """Compute the pseudo-slope of the rise of each breath.
 
-    This is a function to get the shape/slope of the take-off angle of the
-    EMG signal. The slope is returned in units/samples (in abs values), not
-    true slope. The true slope will depend on sampling rate and pre-
-    processing. Therefore, only within sample comparison is recommended.
+    The pseudo-slope is the absolute envelope value at the peak divided
+    by the number of samples from start to peak. It is in envelope
+    units per sample and is measured from zero, not from the onset
+    value, so it depends on the sampling rate and preprocessing.
+    Therefore, only within sample comparison is recommended.
 
     Parameters
     ----------
     emg_env : ArrayLike
-        a single lead EMG envelope
-    start_idxs : ArrayLike[int]
-        list of individual peak start indices
-    end_idxs : ArrayLike[int]
-        list of individual peak end indices
-    smoothing : bool, optiona, default=True
-        Whether to apply smoothing to the EMG envelope before calculating the
-        pseudo-slope. (Default value = True)
+        1-D EMG envelope.
+    start_idxs : ArrayLike
+        Start index of each breath.
+    end_idxs : ArrayLike
+        End index (exclusive) of each breath.
+    smoothing : bool, optional
+        If True, locate the peak on a smoothed envelope; the height is
+        always taken from the unsmoothed envelope. Default is True.
 
     Returns
     -------
-    pseudoslope : NDArray[np.float64]
-        initial slope of the peak
-
+    NDArray[np.float64]
+        Pseudo-slope per breath.
     """
     emg_env = np.asarray(emg_env)
     start_idxs = np.asarray(start_idxs)
@@ -95,9 +103,9 @@ def pseudo_slope(
         pos_arc = abs(breath_arc)
         if smoothing:
             smoothed_breath = running_smoother(pos_arc)
-            abs_time = smoothed_breath.argmax()
+            abs_time = int(np.argmax(smoothed_breath))
         else:
-            abs_time = pos_arc.argmax()
+            abs_time = int(np.argmax(pos_arc))
         abs_height = pos_arc[abs_time]
         pseudoslopes[idx] = abs_height / abs_time
     return pseudoslopes
@@ -108,7 +116,7 @@ def amplitude(
     peak_idxs: ArrayLike,
     baseline: ArrayLike | None = None,
 ) -> NDArray[np.float64]:
-    """Calculate the peak height of signal relative to baseline.
+    """Compute peak amplitudes relative to a baseline.
 
     Calculate the peak height of signal and the baseline for the windows
     at the peak_idxs relative to the baseline. If no baseline is provided, the
@@ -117,17 +125,17 @@ def amplitude(
     Parameters
     ----------
     signal : ArrayLike
-        signal to determine the peak heights in
-    peak_idxs : ArrayLike[int]
-        list of individual peak start indices
-    baseline : ArrayLike, optional
-        running baseline of the signal. Defaults to 0.
+        1-D signal, e.g. an EMG envelope or airway pressure.
+    peak_idxs : ArrayLike
+        Sample indices of the peaks.
+    baseline : ArrayLike | None, optional
+        Baseline of ``signal``, same length. Default is None, a zero
+        baseline.
 
     Returns
     -------
-    amplitudes : NDArray[np.float64]
-        list of peak amplitudes
-
+    NDArray[np.float64]
+        ``signal - baseline`` at each peak.
     """
     signal = np.asarray(signal)
     baseline = (
@@ -146,29 +154,36 @@ def time_product(
     end_idxs: ArrayLike,
     baseline: ArrayLike | None = None,
 ) -> NDArray[np.float64]:
-    """Compute time products of the signal relative to the baseline.
+    """Compute the time product of each breath relative to a baseline.
 
-    Calculate the time product between the signal and the baseline for the
-    windows defined by the start_idx and end_idx sample pairs.
+    The time product is the absolute integral (trapezoidal rule) of
+    ``signal - baseline`` from each start to each end index, inclusive,
+    e.g. the pressure-time product. If the curve crosses the baseline,
+    the positive and negative parts cancel out and a warning is issued.
 
     Parameters
     ----------
     signal : ArrayLike
-        signal to calculate the time product over
+        1-D signal.
     fs : int
-        sampling frequency
-    start_idxs : ArrayLike[int]
-        list of individual peak start indices
-    end_idxs : ArrayLike[int]
-        list of individual peak end indices
-    baseline : ArrayLike, optional
-        running Baseline of the signal. Defaults to 0.
+        Sampling rate in Hz.
+    start_idxs : ArrayLike
+        Start index of each breath.
+    end_idxs : ArrayLike
+        End index (inclusive) of each breath.
+    baseline : ArrayLike | None, optional
+        Baseline of ``signal``, same length. Default is None, a zero
+        baseline.
 
     Returns
     -------
-    time_products : NDArray[np.float64]
-        the calculated time products
+    NDArray[np.float64]
+        Time product per breath, in signal units times seconds.
 
+    Warns
+    -----
+    UserWarning
+        If a curve is not entirely on one side of the baseline.
     """
     signal = np.asarray(signal)
     baseline = (
@@ -207,42 +222,51 @@ def area_under_baseline(
     start_idxs: ArrayLike,
     end_idxs: ArrayLike,
     aub_window_s: int,
-    baseline: ArrayLike,
+    baseline: ArrayLike | None = None,
     ref_signal: ArrayLike | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Calculate the area of the provided signal under the baseline (AUB).
+    """Compute the area under the baseline (AUB) of each breath.
 
-    Calculate the time product between the baseline and the nadir of the
-    reference signal in the aub_window_s for the windows defined by the
-    start_idx and end_idx sample pairs.
+    The AUB is the area between the baseline and a reference level,
+    integrated from each start to each end index (inclusive). The
+    deflection direction is taken from the sign of most of
+    ``signal - baseline`` in the breath. For a positive deflection the
+    reference is the minimum of ``ref_signal`` within ``aub_window_s``
+    samples of the peak; for a negative deflection, the maximum.
 
     Parameters
     ----------
     signal : ArrayLike
-        signal to calculate the time product over
+        1-D signal.
     fs : int
-        sampling frequency
+        Sampling rate in Hz.
     peak_idxs : ArrayLike
-        list of individual peak indices
+        Sample index of the peak of each breath.
     start_idxs : ArrayLike
-        list of individual peak start indices
+        Start index of each breath.
     end_idxs : ArrayLike
-        list of individual peak end indices
+        End index (inclusive) of each breath.
     aub_window_s : int
-        number of samples before and after peak_idxs to look
-        for the nadir
-    baseline : ArrayLike, optional
-        running baseline of the signal. Defaults to 0.
-    ref_signal : ArrayLike, optional
-        signal in which the nadir is searched (Default value = None)
+        Samples before and after each peak to search for the reference
+        level, despite the name.
+    baseline : ArrayLike | None
+        Baseline of ``signal``, same length. None is treated as a zero
+        baseline.
+    ref_signal : ArrayLike | None, optional
+        Signal in which to search for the reference level. Default is
+        None, which uses ``signal``.
 
     Returns
     -------
     aubs : NDArray[np.float64]
-        the calculated areas under the baseline
+        AUB per breath, in signal units times seconds.
     y_refs : NDArray[np.float64]
-        the reference values used for the AUB calculation
+        Reference level per breath.
 
+    Warns
+    -----
+    UserWarning
+        If a curve is not entirely on one side of the baseline.
     """
     signal = np.asarray(signal)
     baseline = (
@@ -335,28 +359,34 @@ def respiratory_rate(
     return rr_median, rr_b2b
 
 
-def percentile_snr(
-    env: ArrayLike, window_length: int = 20480
-) -> NDArray[np.float64]:
-    """Estimate the SNR of the EMG envelope.
+def percentile_snr(env: ArrayLike, window_length: int = 20480) -> float:
+    """Estimate the signal-to-noise ratio (SNR) of an EMG envelope.
 
-    This function estimates the signal-to-noise ratio (SNR) of the EMG envelope
-    using the 25th and 75th percentiles of the envelope within a moving window.
-    Implementation based on Graßhof, Crit. Care 2021: Surface EMG-based
-    quantification of inspiratory effort: a quantitative comparison with Pes
+    In a centred moving window, the SNR is the ratio of the 75th to
+    the 25th percentile of the envelope; the result is the median of
+    this ratio over all windows. Based on Graßhoff (Crit. Care, 2021),
+    "Surface EMG-based quantification of inspiratory effort: a
+    quantitative comparison with Pes".
+
+    Use an envelope without baseline subtraction: windows where the
+    25th percentile is zero give invalid ratios.
 
     Parameters
     ----------
     env : ArrayLike
-        The EMG envelope signal.
-    window_length : int, optional, default=20480
-        The length of the moving window in samples. (Default value = 20480)
+        1-D EMG envelope, without baseline subtraction.
+    window_length : int, optional
+        Window length in samples. Default is 20480 (10 s at 2048 Hz).
 
     Returns
     -------
-    snr : NDArray[np.float64]
-        The estimated SNR of the EMG envelope.
+    float
+        Median SNR over all windows.
 
+    Warns
+    -----
+    UserWarning
+        If the 25th percentile is zero in some windows.
     """
     env_series = pd.Series(np.asarray(env))
     q1 = env_series.rolling(

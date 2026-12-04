@@ -1,8 +1,11 @@
-"""Copyright 2022 Netherlands eScience Center and University of Twente
+"""Remove ECG artifacts from EMG signals.
+
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions to eliminate ECG artifacts from EMG arrays.
-"""  # noqa: D205
+Detect ECG peaks, then remove them by gating (replacing the samples
+around each peak) or by stationary wavelet denoising.
+"""
 
 import numpy as np
 import pandas as pd
@@ -28,30 +31,35 @@ def detect_ecg_peaks(
     peak_distance: int | None = None,
     bp_filter: bool = True,
 ) -> NDArray[np.intp]:
-    """Detect ECG peaks in EMG signal.
+    """Detect ECG R-peaks in an ECG or EMG signal.
+
+    The signal is optionally band-pass filtered (1 Hz to 500 Hz, or to
+    95 % of the Nyquist frequency if lower), converted to an RMS
+    envelope with a 5 ms window, and searched for peaks with
+    :func:`scipy.signal.find_peaks`.
 
     Parameters
     ----------
     ecg_raw : ArrayLike
-        ecg or emg signal to detect the ECG peaks in.
+        1-D ECG, or EMG containing ECG artifacts.
     fs : int
-        Sampling rate of the emg signals.
-    peak_fraction : float, default=0.4
-        ECG peaks amplitude threshold relative to the
-        specified fraction of the min-max values in the ECG signal
-    peak_width_s : int, optional
-        ECG peaks width threshold in samples.
-    peak_distance : int, optional
-        Minimum time between ECG peaks in samples.
-    bp_filter : bool, default=True
-        If `True`, bandpass filter the ecg_raw between 1-500 Hz before peak
-        detection.
+        Sampling rate in Hz.
+    peak_fraction : float, optional
+        Minimum peak height, as a fraction of the range between the 1st
+        and 99th percentile of the envelope. Default is 0.4.
+    peak_width_s : int | None, optional
+        Minimum peak width in samples, despite the name. Default is
+        None, which uses ``fs // 1000`` (about 1 ms).
+    peak_distance : int | None, optional
+        Minimum distance between peaks in samples. Default is None,
+        which uses ``fs // 3`` (about 0.33 s, i.e. at most 180 bpm).
+    bp_filter : bool, optional
+        If True, band-pass filter before detection. Default is True.
 
     Returns
     -------
-    ecg_peak_idxs: NDArray[np.intp]
-        ecg_peak_idxs: ECG peak indices
-
+    NDArray[np.intp]
+        Sample indices of the detected peaks.
     """
     if peak_width_s is None:
         peak_width_s = fs // 1000
@@ -85,33 +93,47 @@ def gating(  # noqa: C901, PLR0915
     gate_width: int = 205,
     method: int = GATE_FILL_RMS,
 ) -> NDArray[np.float64]:
-    """Remove ECG peaks from EMG signal using gating.
+    """Remove ECG peaks from an EMG signal by gating.
 
-    Eliminate peaks (e.g. QRS) from emg_raw using gates of width `gate_width`.
-    The gates are centered on the indices in `peak_idxs`. The gated samples are
-    filled using one of the following methods:
-    - 0: Filled with zeros
-    - 1: Interpolation samples before and after
-    - 2: Fill with average of prior segment if exists, post segment otherwise.
-    - 3: Fill with running average of RMS (default).
+    Replaces a window of ``gate_width`` samples around each peak in
+    ``peak_idxs``. Odd widths are centred on the peak; even widths put
+    the peak just left of centre. The gated samples are filled with
+    one of these methods:
+
+    - ``GATE_FILL_ZEROS`` (0): zeros.
+    - ``GATE_FILL_INTERP`` (1): linear interpolation between the
+      samples just before and after the gate.
+    - ``GATE_FILL_PRIOR_MEAN`` (2): mean of a ``gate_width`` window
+      ending at the gate, or starting after it if there is no room
+      before the gate.
+    - ``GATE_FILL_RMS`` (3, default): local average of the RMS
+      envelope of the non-gated signal over about three gate widths,
+      interpolated where no envelope value is available. Overlapping
+      gates are merged. Filled samples are positive envelope values,
+      not EMG-like, so that a later RMS envelope stays continuous
+      across the gate.
 
     Parameters
     ----------
     emg_raw : ArrayLike
-        Signal to process
+        1-D EMG signal.
     peak_idxs : ArrayLike
-        list of individual peak index places to be gated
-    gate_width : int, default=205
-        width of the gate
-    method : int, default=3
-        filling method of gate
+        Sample indices of the peaks to gate, in any order.
+    gate_width : int, optional
+        Gate width in samples. Default is 205 (0.1 s at 2048 Hz).
+    method : int, optional
+        Fill method, one of the ``GATE_FILL_*`` constants above.
+        Default is ``GATE_FILL_RMS``.
 
     Returns
     -------
-    emg_raw_gated: NDArray[np.float64]
-        emg_raw_gated: the emg signal with ECG peaks removed and filled
-            according to the specified method.
+    NDArray[np.float64]
+        Gated signal, same length as ``emg_raw``. The input is not modified.
 
+    Raises
+    ------
+    ValueError
+        If ``method`` is not a valid fill method.
     """
 
     def _masked_window_means(
@@ -201,7 +223,7 @@ def gating(  # noqa: C901, PLR0915
         Returns
         -------
         matched_peak : NDArray[np.intp]
-            The corresponding peak indices for each gated sample index.
+            Position in ``peak_idxs`` of the gate each gated sample belongs to.
 
         """
         start_idxs = np.clip(
@@ -262,7 +284,7 @@ def gating(  # noqa: C901, PLR0915
         Parameters
         ----------
         fill_idxs : NDArray[np.intp]
-            Indices of the corresponding peaks for each gated sample.
+            Position in ``peak_idxs`` of the gate each gated sample belongs to.
         emg_raw_gated : NDArray[np.float64]
             The gated EMG signal.
         gated_idxs : NDArray[np.intp]
@@ -322,7 +344,10 @@ def gating(  # noqa: C901, PLR0915
         peak_idxs: NDArray[np.intp],
         gate_width: int,
     ) -> NDArray[np.float64]:
-        """Fill the gated EMG signal with the mean of a window before the gate.
+        """Fill each gate with the mean of a window next to it.
+
+        Uses the ``gate_width`` window before the gate, or the one
+        after it if the window before would start before sample 0.
 
         Parameters
         ----------
@@ -367,7 +392,9 @@ def gating(  # noqa: C901, PLR0915
         gated_idxs: NDArray[np.intp],
         gate_width: int,
     ) -> NDArray[np.float64]:
-        """Fill the gates by interpolating the RMS of the surrounding signal.
+        """Fill the gates with the smoothed RMS of the surrounding signal.
+
+        Gated samples without an RMS value are linearly interpolated.
 
         Parameters
         ----------
@@ -430,9 +457,8 @@ def gating(  # noqa: C901, PLR0915
         Returns
         -------
         NDArray[np.intp]
-            The indices of the gated samples, clipped to the valid range of
-            the EMG signal.
-
+            The indices of the gated samples, indices outside the signal
+            are dropped.
         """
         gated_idxs = (
             peak_idxs[:, None]
@@ -519,7 +545,7 @@ def gating(  # noqa: C901, PLR0915
         Returns
         -------
         mapped_peak_idxs : NDArray[np.intp]
-            The indices of the corresponding peaks for each gated sample.
+            Position in ``peak_idxs`` of the gate each gated sample belongs to.
 
 
         """
@@ -619,14 +645,60 @@ def wavelet_denoising(
     NDArray[np.float64],
     NDArray[np.bool_],
 ]:
-    """Remove ECG peaks from EMG signal using wavelet denoising.
+    """Remove ECG from an EMG signal with stationary wavelet denoising.
 
-    Shrinkage Denoising using a-trous wavelet decomposition (SWT). NB: This
-    function assumes that the emg_raw has already been preprocessed for
-    removal of baseline, powerline, and aliasing. N.B. This is a Python
-    implementation of the SWT, as previously implemented in MATLAB by Jan
-    Graßhoff. See Copyright notice below.
-    --------------------------------------------------------------------------
+    Python port of the MATLAB implementation by Jan Graßhoff (see
+    Notes).
+
+    The zero-padded signal is decomposed with the stationary
+    wavelet transform (SWT). In each detail level, coefficients below
+    ``fixed_threshold`` times the local noise level are set to zero
+    (hard) or shrunk towards zero (soft), keeping the large ECG
+    coefficients. The noise level is estimated per sample as the
+    rolling median absolute coefficient over 15 s, divided by 0.6745,
+    excluding a 0.1 s gate around each ECG peak. The thresholded
+    decomposition, including the unthresholded approximation, is
+    reconstructed as an ECG estimate and subtracted from ``emg_raw``.
+
+    ``emg_raw`` should already be free of baseline wander, powerline
+    interference and aliasing. Recordings must be at least 7.5 s long.
+
+    Parameters
+    ----------
+    emg_raw : ArrayLike
+        1-D EMG signal.
+    ecg_peak_idxs : ArrayLike
+        Sample indices of the ECG R-peaks, e.g. from
+        :func:`detect_ecg_peaks`.
+    fs : int
+        Sampling rate in Hz.
+    hard_thresholding : bool, optional
+        True for hard thresholding, False for soft. Default is True.
+    n : int, optional
+        Number of decomposition levels. Default is 4.
+    wavelet_type : str, optional
+        Wavelet name accepted by :func:`pywt.swt`. Default is ``"db2"``.
+    fixed_threshold : float, optional
+        Threshold as a multiple of the estimated noise standard
+        deviation. Default is 4.5.
+
+    Returns
+    -------
+    emg_clean : NDArray[np.float64]
+        EMG with the ECG estimate subtracted, same length as
+        ``emg_raw``.
+    wav_dec : NDArray[np.float64]
+        SWT coefficients of the zero-padded ``emg_raw``, shape
+        ``(n + 1, n_padded)``: detail levels ``n`` down to 1, then the
+        level-1 approximation.
+    thresholds : NDArray[np.float64]
+        Threshold per level and sample, shape ``(n + 1, len(emg_raw))``,
+        in the same row order as ``wav_dec``. The last row is zero.
+    gate_bool_array : NDArray[np.bool_]
+        True for samples within the 0.1 s gates around ECG peaks.
+
+    Notes
+    -----
     Copyright 2019 Institute for Electrical Engineering in Medicine,
     University of Luebeck
     Jan Graßhoff
@@ -648,36 +720,6 @@ def wavelet_denoising(
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
-    ---------------------------------------------------------------------------
-
-    Parameters
-    ----------
-    emg_raw : ArrayLike
-        1D raw EMG data
-    ecg_peak_idxs : ArrayLike
-        list of R-peaks indices
-    fs : int
-        Sampling rate of emg_raw
-    hard_thresholding : bool, default=True
-        True: hard (default), False: soft
-    n : int, default=4
-        decomposition level
-    wavelet_type : str, default='db2'
-        wavelet type (see pywt.swt help)
-    fixed_threshold : float, default=4.5
-        fixed threshold value for wavelet shrinkage
-
-    Returns
-    -------
-    emg_clean: NDArray[np.float64]
-        cleaned EMG signal
-    wav_dec: NDArray[np.float64]
-        wavelet decomposition of emg_raw
-    thresholds: NDArray[np.float64]
-        threshold values for each wavelet subband
-    gate_bool_array: NDArray[np.bool_]
-        boolean array indicating gated samples (1: gated, 0: not gated)
-
     """
 
     def estimate_noise(
@@ -728,7 +770,7 @@ def wavelet_denoising(
         Parameters
         ----------
         rpeak_bool_vec : NDArray[np.bool_]
-            1D raw, where R-peak location == 1
+            1-D boolean array, True at R-peak locations.
         window_length : int
             number of samples to gate around peaks
 
@@ -764,8 +806,8 @@ def wavelet_denoising(
             input data
         hard_thresholding : bool, default=True
             True: hard (default), False: soft
-        threshold : float
-            threshold value
+        threshold : NDArray[np.float64]
+            Threshold per sample.
 
         Returns
         -------

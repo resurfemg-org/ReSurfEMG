@@ -511,15 +511,14 @@ def running_smoother(array: ArrayLike) -> NDArray[np.float64]:
     n_samples = len(array) // 10
     new_list = np.convolve(abs(array), np.ones(n_samples), "valid") / n_samples
     zeros = np.zeros(n_samples - 1)
-    return np.hstack((new_list, zeros))
+    return np.asarray(np.hstack((new_list, zeros)))
 
 
-def get_dict_key_where_value(dictionary: dict, value: Any) -> str | None:  # noqa: ANN401
+def get_dict_key_where_value(dictionary: dict, value: Any) -> Any:  # noqa: ANN401
     """Return the key of a dictionary where the value matches the input value.
 
     This function returns the key of a dictionary where the value matches
     the input value.
-
 
     Parameters
     ----------
@@ -527,7 +526,6 @@ def get_dict_key_where_value(dictionary: dict, value: Any) -> str | None:  # noq
         dictionary to search
     value : any
         value to search for
-
 
     Returns
     -------

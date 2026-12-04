@@ -23,6 +23,50 @@ PATH_LIKE = str | Path
 def _load_by_extension(
     file_path: PATH_LIKE, verbose: bool, **kwargs
 ) -> tuple[pd.DataFrame, dict, str]:
+    """Load a file with the loader that matches its extension.
+
+    The extension is matched case-insensitively. Any extension starting
+    with ``adi`` is handled as an ADInstruments file. Supported:
+    ``.poly5``, ``.mat``, ``.csv``, ``.npy``, ``.adi*`` and ``.txt``
+    (Biopac/FluxMed export).
+
+    Parameters
+    ----------
+    file_path : Path | str
+        Path to the file to load.
+    verbose : bool
+        If True, print progress messages.
+    **kwargs
+        Loader-specific options, passed on where relevant:
+
+        - key_name (str): variable name to read from a ``.mat`` file.
+        - force_col_reading (bool): load ``.csv`` files even if they
+          look row-oriented. Default is False.
+        - record_idx (int): record to load from ``.adi*`` files.
+          Default is 0.
+        - channel_idxs (list[int]): channels to load from ``.adi*``
+          files.
+        - resample_channels (dict[int, int]): channel index to target
+          sampling rate for ``.adi*`` files.
+
+    Returns
+    -------
+    data_df : pd.DataFrame
+        Loaded data, one column per channel.
+    metadata : dict
+        Metadata from the loader, plus ``file_name`` (str),
+        ``file_dir`` (Path) and ``file_extension`` (str, original
+        case).
+    file_ext : str
+        Normalized extension used to pick the loader, lowercase and
+        ``"adi"`` for any ``.adi*`` file.
+
+    Raises
+    ------
+    UserWarning
+        If no loader exists for the extension (raised as an exception,
+        not emitted as a warning).
+    """
     file_path = Path(file_path)
     file_name = file_path.name
     file_dir = file_path.parent
@@ -50,7 +94,7 @@ def _load_by_extension(
     if verbose:
         print(f"Detected .{file_ext}")
     if file_ext in loaders:
-        data_df, metadata = loaders[file_ext](file_path, verbose)
+        data_df, metadata = loaders[file_ext](str(file_path), verbose)
     else:
         msg = f"No methods available for file extension {file_extension}."
         raise UserWarning(msg)
@@ -65,7 +109,34 @@ def _load_by_extension(
 def _validate_channel_labels(
     data_df: pd.DataFrame, labels: list | None, verbose: bool = True
 ) -> pd.DataFrame:
+    """Rename the DataFrame columns to the given channel labels.
 
+    Labels are applied only if ``labels`` is a list with one entry per
+    column. Otherwise ``data_df`` is returned unchanged, without a
+    warning. The columns are renamed in place.
+
+    Parameters
+    ----------
+    data_df : pd.DataFrame
+        Loaded data, one column per channel.
+    labels : list | None
+        New channel names, in column order.
+    verbose : bool, optional
+        If True, print the old and new column names. Default is True.
+
+    Returns
+    -------
+    pd.DataFrame
+        ``data_df`` with renamed columns.
+
+    Raises
+    ------
+    TypeError
+        If any label is not a string.
+    UserWarning
+        If the labels are not unique (raised as an exception, not
+        emitted as a warning).
+    """
     if isinstance(labels, list) and len(labels) == data_df.shape[1]:
         if not all(isinstance(channel, str) for channel in labels):
             msg = "All channel names should be str"
@@ -89,8 +160,14 @@ def load_file(
     """Load data from a given file path as a numpy array.
 
     This function loads a file from a given path and returns the data as a
-    numpy array. The function can handle .poly5, .mat, .csv, and .npy files.
-    The function can also rename channels and drop channels from the data.
+    numpy array.
+
+    The loader is chosen by file extension: ``.poly5``, ``.mat``,
+    ``.csv``, ``.npy``, ``.adi*`` (ADInstruments) or ``.txt``
+    (Biopac/FluxMed export). Channels can be renamed with ``labels``
+    and, except for ``.adi*`` files, selected with ``channel_idxs``.
+    A warning is printed if ``fs``, ``labels`` or ``units`` could not
+    be read from the file.
 
     Parameters
     ----------
@@ -100,30 +177,69 @@ def load_file(
         If True, print verbose output. Defaults to True.
     **kwargs
         Additional keyword arguments for specific file loaders:
-        - key_name (str): Key name for loading .mat files.
-        - force_col_reading (bool): If True, force reading columns for .csv
-            files. Default is False.
-        - record_idx (int): Record index for loading .adi* files. Default is 0.
-        - channel_idxs (list): List of channel indices for loading .adi files.
-        - labels (list): List of new channel names to rename the columns.
+        - key_name (str): variable name to read from a ``.mat`` file.
+          Required for ``.mat``.
+        - force_col_reading (bool): load ``.csv`` files even if they
+          look row-oriented. Default is False.
+        - record_idx (int): record to load from ``.adi*`` files.
+          Default is 0.
+        - channel_idxs (list[int]): channels to keep. Defaults to all
+          channels.
+        - resample_channels (dict[int, int]): channel index to target
+          sampling rate, for ``.adi*`` files.
+        - labels (list[str]): new channel names, one per column.
+          Ignored if the length does not match.
 
     Returns
     -------
     np_data : NDArray[np.float64]
-        Numpy array of the loaded data.
+        Data with shape ``(n_channels, n_samples)``.
     data_df : pd.DataFrame
-        Pandas DataFrame of the loaded data.
+        Data with one column per channel.
     metadata : dict
-        Metadata of the loaded data.
+        Metadata of the loaded data. Depending on the file type it can
+        contain ``fs``, ``labels``, ``units`` and ``channel_idxs``, and
+        always contains ``file_name``, ``file_dir`` and
+        ``file_extension``.
 
+    Raises
+    ------
+    TypeError
+        If ``file_path`` is not a Path or str, or ``channel_idxs``
+        contains invalid indices.
+    UserWarning
+        If the file extension is not supported (raised as an
+        exception).
     """
 
     def _select_specific_channels(
         data_df: pd.DataFrame, metadata: dict, verbose: bool
-    ) -> None:
-        channel_idxs = np.asarray(
+    ) -> pd.DataFrame:
+        """Keep only the channels in the ``channel_idxs`` kwarg.
+
+        If ``channel_idxs`` is not given, all channels are kept. The
+        ``labels`` and ``units`` entries of ``metadata`` are reduced to
+        the selected channels, and ``metadata["channel_idxs"]`` is set.
+        ``metadata`` is updated in place.
+
+        Parameters
+        ----------
+        data_df : pd.DataFrame
+            Loaded data, one column per channel.
+        metadata : dict
+            Metadata of the loaded data, updated in place.
+        verbose : bool
+            If True, print the selected channel indices.
+
+        Raises
+        ------
+        TypeError
+            If an index is not an int or is out of range.
+        """
+        channel_idxs = list(
             kwargs.get("channel_idxs", list(range(data_df.shape[1])))
         )
+
         if not all(
             isinstance(idx, int) and 0 <= idx < data_df.shape[1]
             for idx in channel_idxs
@@ -137,6 +253,7 @@ def load_file(
                 metadata[item] = [metadata[item][idx] for idx in channel_idxs]
         if verbose:
             print("Selected channels:", channel_idxs)
+        return data_df
 
     if not (isinstance(file_path, PATH_LIKE)):
         msg = "file_path should be a Path or a str."
@@ -153,7 +270,7 @@ def load_file(
     data_df = _validate_channel_labels(data_df, labels, verbose)
     # 2. Select specific channels
     if not file_ext.startswith("adi"):
-        _select_specific_channels(data_df, metadata, verbose)
+        data_df = _select_specific_channels(data_df, metadata, verbose)
 
     # 3. Convert remaining float channels to numpy array
     np_data = np.flipud(np.rot90(data_df.to_numpy(), axes=(0, 1)))
@@ -256,12 +373,51 @@ def load_mat(
 
 
 def _has_header(file_path: PATH_LIKE, nrows: int = 20) -> bool:
+    """Guess whether a CSV file starts with a header row.
+
+    Reads the first ``nrows`` rows twice, once with the first row as
+    data and once as a header. If the column dtypes differ, the first
+    row is assumed to be a header (e.g. text above numeric columns).
+
+    Parameters
+    ----------
+    file_path : Path | str
+        Path to the CSV file.
+    nrows : int, optional
+        Number of rows to inspect. Default is 20.
+
+    Returns
+    -------
+    bool
+        True if the first row looks like a header.
+    """
     df = pd.read_csv(file_path, header=None, nrows=nrows)
     df_header = pd.read_csv(file_path, nrows=nrows)
     return tuple(df.dtypes) != tuple(df_header.dtypes)
 
 
 def _chech_row_wise(file_path: PATH_LIKE, nrows: int = 20) -> bool:
+    """Guess whether a CSV file is column-oriented.
+
+    Despite the name, this returns True for column-oriented files (one
+    sample per line) and False for row-oriented files (one channel per
+    line). A line is counted as long if it has more characters than the
+    file has lines. The file is considered row-oriented if more than
+    ``nrows // 2`` of the first lines are long, or if every line is.
+
+    Parameters
+    ----------
+    file_path : Path | str
+        Path to the CSV file.
+    nrows : int, optional
+        Number of lines to inspect. Default is 20.
+
+    Returns
+    -------
+    bool
+        True if the file looks column-oriented, False if it looks
+        row-oriented.
+    """
     file_path = Path(file_path)
     with file_path.open("r") as f:
         n_lines = sum(1 for _ in f)
@@ -459,7 +615,10 @@ def poly5unpad(to_be_read: PATH_LIKE) -> NDArray[np.float64]:
     return read_object.samples[:, :sample_number]
 
 
-def load_biopac_txt(path: str) -> tuple[pd.DataFrame, dict]:
+def load_biopac_txt(
+    path: str,
+    verbose: bool = True,  # noqa: ARG001
+) -> tuple[pd.DataFrame, dict]:
     """Load a Biopac/AcqKnowledge tab-delimited ``.txt`` export.
 
     The header looks like::
@@ -558,9 +717,7 @@ def load_biopac_txt(path: str) -> tuple[pd.DataFrame, dict]:
         engine="c",
         decimal=decimal,
     )
-    array = dataframe.to_numpy(
-        dtype=float
-    ).T  # channel-major (n_channels, n_samples)
+
     metadata = {
         "fs": fs,
         "labels": labels,

@@ -1,8 +1,12 @@
-"""Copyright 2022 Netherlands eScience Center and University of Twente
+"""Detect breaths, peaks and peak on- and offsets.
+
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions to extract detect peak, on- and offset samples.
-"""  # noqa: D205
+Find occlusion manoeuvres in airway pressure, breaths in ventilator
+and EMG signals, the on- and offsets of detected peaks, and related
+breath timing.
+"""
 
 import warnings
 
@@ -24,39 +28,41 @@ def find_occluded_breaths(
     min_width_s: int | None = None,
     distance_s: int | None = None,
 ) -> NDArray[np.int_]:
-    """Find end-expiratory occlusion manoeuvres (Pocc) in ventilator pressure.
+    """Find end-expiratory occlusion manoeuvres (Pocc) in airway pressure.
 
-    Find end-expiratory occlusion manoeuvres (Pocc) in ventilator pressure
-    timeseries data. start_idx and end_idx specify the samples to look into.
-    The prominence_factor, min_width_s, and distance_s specify the minimal
-    peak prominence relative to the PEEP level, peak width in samples, and
-    distance to other peaks.
+    An occlusion shows as a pressure dip below PEEP. Dips are detected
+    as peaks of ``-p_vent`` in ``p_vent[start_idx:end_idx]`` that reach
+    at least ``prominence`` below PEEP and have at least that
+    prominence, where ``prominence = prominence_factor *
+    |peep - min(p_vent)|``.
 
     Parameters
     ----------
     p_vent : ArrayLike
-        ventilator pressure signal
+        Airway pressure, e.g. in cmH2O.
     fs : int
-        sampling rate of the ventilator signal
+        Sampling rate in Hz.
     peep : float
-        positive end-expiratory pressure
-    start_idx : int, optional, default=0
-        start index to start looking for Pocc manoeuvres (Default value = 0)
-    end_idx : int, optional
-        end index to start looking for Pocc manoeuvres. Defaults to the length
-        of p_vent.
-    prominence_factor : float, optional, default=0.8
-        multiplier in setting the minimum peak prominence
-    min_width_s : int, optional
-        minimum peak width in samples. Defaults to 0.1 * fs.
-    distance_s : int, optional
-        mininum interpeak distance in samples. Defaults to 0.5 * fs.
+        PEEP, in the units of ``p_vent``.
+    start_idx : int, optional
+        First sample to search. Default is 0.
+    end_idx : int | None, optional
+        Sample to stop the search at (exclusive). Default is None,
+        which uses ``len(p_vent) - 1``.
+    prominence_factor : float, optional
+        Fraction of the largest dip below PEEP that a dip must reach.
+        Default is 0.8.
+    min_width_s : int | None, optional
+        Minimum dip width in samples, despite the name. Default is
+        None, which uses ``int(0.1 * fs)``.
+    distance_s : int | None, optional
+        Minimum distance between dips in samples, despite the name.
+        Default is None, which uses ``int(0.5 * fs)``.
 
     Returns
     -------
-    peak_idxs : NDArray[np.int_]
-        list of Pocc peak indices
-
+    NDArray[np.int_]
+        Indices of the dip minima, relative to ``start_idx``.
     """
     p_vent = np.asarray(p_vent)
     if end_idx is None:
@@ -104,33 +110,37 @@ def onoffpeak_baseline_crossing(
     NDArray[np.bool_],
     NDArray[np.bool_],
 ]:
-    """Get on- and offsets of peaks in a signal by zero crossing the baseline.
+    """Find peak on- and offsets where the envelope crosses the baseline.
 
-    This function calculates the peaks of each breath using the
-    slopesum baseline of envelope data.
+    For each peak, the onset is the last crossing of ``baseline`` by
+    ``signal_env`` before the peak, and the offset is the crossing that
+    follows it. When consecutive peaks overlap (an onset at or before
+    the previous offset), the detection furthest from its peak is
+    marked invalid.
 
     Parameters
     ----------
     signal_env : ArrayLike
-        envelope signal
+        1-D signal envelope.
     baseline : ArrayLike
-        baseline signal of EMG data for baseline detection
+        Baseline of ``signal_env``, same length, e.g. a moving or
+        slope-sum baseline.
     peak_idxs : ArrayLike
-        list of peak indices for which to find on- and offset
+        Sample indices of the peaks, in ascending order.
 
     Returns
     -------
     peak_start_idxs : NDArray[np.int_]
-        list of start indices of the peaks
+        Onset index per peak; 0 if there is no crossing before the peak.
     peak_end_idxs : NDArray[np.int_]
-        list of end indices of the peaks
+        Offset index per peak; the last sample if there is none.
     valid_starts_bools : NDArray[np.bool_]
-        list of boolean values for valid starts
+        True where the onset is valid.
     valid_ends_bools : NDArray[np.bool_]
-        list of boolean values for valid ends
+        True where the offset is valid. An offset after the next peak
+        is invalid.
     valid_peaks : NDArray[np.bool_]
-        list of boolean values for valid peaks
-
+        True where both onset and offset are valid.
     """
     signal_env = np.asarray(signal_env)
     peak_idxs = np.asarray(peak_idxs)
@@ -221,39 +231,42 @@ def onoffpeak_slope_extrapolation(  # noqa: PLR0912
     NDArray[np.bool_],
     NDArray[np.bool_],
 ]:
-    """Get on- and offsets of peaks in a signal via slope extrapolation.
+    """Find peak on- and offsets by extrapolating the steepest slopes.
 
-    This function calculates the peak on- and offsets of a signal by extra-
-    polating the maximum slopes in de slope_window_s to the zero crossings.
-    The validity arrays provide feedback on the validity of the detected on-
-    and offsets, aiming to prevent onsets after peak indices, offsets before
-    peak indices, and overlapping peaks.
+    For each peak, the onset is found from the nearest local maximum
+    of the derivative before the peak (the steepest upslope within
+    ``slope_window_s`` samples on each side), and the offset from the
+    nearest local minimum after it. The tangent at each is extrapolated
+    to zero amplitude. Detections are invalid if the onset is after the
+    peak, or the offset is before the peak or after the next peak. If
+    an onset overlaps the previous offset, the less steep of the two
+    slopes is marked invalid.
 
     Parameters
     ----------
     signal_env : ArrayLike
-        signal to identify on- and offsets in
+        1-D signal envelope.
     fs : int
-        sampling rate of the signal
+        Sampling rate in Hz.
     peak_idxs : ArrayLike
-        list of peak indices for which to find on- and offset
+        Sample indices of the peaks, in ascending order.
     slope_window_s : int
-        how many samples on each side to use for the comparison to consider
-        for detecting the local maximum slope
-
+        Half-width in samples, despite the name, of the window in which
+        a slope must be the steepest to count as a local extremum.
 
     Returns
     -------
     peak_start_idxs : NDArray[np.int_]
-        list of start indices of the peaks
+        Onset index per peak; 0 if there is no upslope before the peak.
     peak_end_idxs : NDArray[np.int_]
-        list of end indices of the peaks
+        Offset index per peak; the last sample if there is no
+        downslope after the peak.
     valid_starts_bools : NDArray[np.bool_]
-        list of boolean values for valid starts
+        True where the onset is valid.
     valid_ends_bools : NDArray[np.bool_]
-        list of boolean values for valid ends
+        True where the offset is valid.
     valid_peaks : NDArray[np.bool_]
-        list of boolean values for valid peaks
+        True where both onset and offset are valid.
     """
     signal_env = np.asarray(signal_env)
     peak_idxs = np.asarray(peak_idxs)
@@ -368,42 +381,41 @@ def detect_ventilator_breath(
     threshold_new: float | None = None,
     prominence_new: float | None = None,
 ) -> NDArray[np.int_]:
-    """Detect breaths in a ventilator signal.
+    """Detect breaths in a ventilator signal in two passes.
 
-    Identify the breaths from the ventilator signal and return an array
-    of ventilator peak breath indices, in two steps of peak detection.
-    Input of threshold and prominence values is optional.
+    Both passes use :func:`scipy.signal.find_peaks` on
+    ``signal[start_idx:end_idx]``. The first pass uses loose criteria
+    to find candidate breaths; the second pass sets its height
+    threshold from the candidates' amplitudes.
 
     Parameters
     ----------
     signal : ArrayLike
-        Ventilator signal
+        Ventilator signal, e.g. pressure or volume.
     start_idx : int
-        start sample of the window in which to be searched
+        First sample of the search window.
     end_idx : int
-        end sample of the window in which to be searched
+        End of the search window (exclusive).
     width_s : int
-        required width of peak in samples
-    threshold : int, optional
-        required threshold of peaks, vertical threshold to neighbouring samples
-        Defaults to 0.25 * 90th percentile of the signal in the window.
-    prominence : int, optional
-        required prominence of peaks.
-        Defaults to 0.10 * 90th percentile of the signal in the window.
-    threshold_new : int, optional
-        required threshold of peaks in the second step.
-        Defaults to 0.5 * 90th percentile of the peaks found in the window
-        during the first step.
-    prominence_new : int, optional
-        required prominence of peaks in the second step.
-        Defaults to 0.5 * 90th percentile of the signal in the window.
-
+        Minimum peak width in samples, despite the name.
+    threshold : float | None, optional
+        Minimum peak height in the first pass. Default is None, which
+        uses 0.25 times the 90th percentile of the window.
+    prominence : float | None, optional
+        Minimum prominence in the first pass. Default is None, which
+        uses 0.10 times the 90th percentile of the window.
+    threshold_new : float | None, optional
+        Minimum peak height in the second pass. Default is None, which
+        uses 0.5 times the 90th percentile of the first-pass peak
+        heights.
+    prominence_new : float | None, optional
+        Minimum prominence in the second pass. Default is None, which
+        uses 0.5 times the 90th percentile of the window.
 
     Returns
     -------
-    ventilator_breath_idxs : NDArray[np.int_]
-        list of ventilator breath peak indices
-
+    NDArray[np.int_]
+        Indices of the breath peaks, relative to ``start_idx``.
     """
     signal = np.asarray(signal)
     start_idx = int(start_idx)
@@ -446,26 +458,29 @@ def detect_emg_breaths(
     an array breath peak indices. Input of baseline threshold, peak prominence
     factor, and minimal peak width are optional.
 
+    Peaks are found with :func:`scipy.signal.find_peaks` on ``emg_env``.
+    The minimum prominence is ``prominence_factor`` times the sum of the 75th
+    and 50th percentiles of the envelope above ``emg_baseline``.
+    The baseline only affects the prominence; the height threshold applies to
+    ``emg_env`` itself.
+
     Parameters
     ----------
     emg_env : ArrayLike
-        1D EMG envelope signal
-    emg_baseline : ArrayLike, optional
-        EMG baseline. If none provided, 0 baseline is used.
-    threshold : float, optional, default=0.0
-        required threshold of peaks, vertical threshold to neighbouring samples
-        (Default value = 0)
-    prominence_factor : float, optional, default=0.5
-        required prominence of peaks, relative to the 75th - 50th percentile of
-        the emg_env above the baseline (Default value = 0.5)
-    min_peak_width_s : int, optional, default=1
-        required width of peak in samples (Default value = 1)
+        1-D EMG envelope.
+    emg_baseline : ArrayLike | None, optional
+        Baseline of ``emg_env``, same length. Default is None, a zero baseline.
+    threshold : float, optional
+        Minimum peak height of ``emg_env``. Default is 0.
+    prominence_factor : float, optional
+        Scales the minimum prominence, see above. Default is 0.5.
+    min_peak_width_s : int, optional
+        Minimum peak width in samples, despite the name. Default is 1.
 
     Returns
     -------
-    peak_idxs : NDArray[np.int_]
-        list of EMG breath peak indices
-
+    NDArray[np.int_]
+        Sample indices of the breath peaks.
     """
     emg_env = np.asarray(emg_env)
     emg_baseline = (
@@ -494,25 +509,27 @@ def find_linked_peaks(
     signal_2_t_peaks: ArrayLike,
     tolerance_s: float | None = None,
 ) -> NDArray[np.int_]:
-    """Link peaks in two signals based on timing proximity.
+    """Match peaks in signal 1 to the nearest peaks in signal 2.
 
-    Find the indices of the peaks in signal 2 closest to the time of the
-    peaks in signal 1
+    For each signal-1 peak with a match, link the position of the
+    nearest peak in ``signal_2_t_peaks``. Signal-1 peaks without a
+    match within ``tolerance_s`` are left out, so the result can be
+    shorter than ``signal_1_t_peaks``.
 
     Parameters
     ----------
     signal_1_t_peaks : ArrayLike
-        list of timing of peaks in signal 1
+        Peak times in signal 1.
     signal_2_t_peaks : ArrayLike
-        list of timing of peaks in signal 2
-    tolerance_s : float, optional
-        maximum allowed time difference between peaks in signal 1 and signal 2
+        Peak times in signal 2, in the same units.
+    tolerance_s : float | None, optional
+        Maximum time difference for a match, in the units of the peak
+        times. Default is None, no limit.
 
     Returns
     -------
-    peaks_idxs_signal_1_in_2 : NDArray[np.int_]
-        Peak indices of signal 2 closest to the peaks in signal 1
-
+    NDArray[np.int_]
+        Indices of the matched peaks in ``signal_2_t_peaks``.
     """
     signal_1_t_peaks = np.asarray(signal_1_t_peaks)
     signal_2_t_peaks = np.asarray(signal_2_t_peaks)
@@ -540,27 +557,32 @@ def neural_expiratory_time(
 ) -> NDArray[np.int_]:
     """Find the neural expiratory time (Tne) of each breath.
 
-    Find the neural expiratory time (Tne) of each breath by finding the moment
-    at which the envelope drops below a certain percentage of the peak.
+    Find the neural expiratory time (Tne) of each breath (the onset of
+    expiration) by finding the moment at which the envelope drops below a
+    certain percentage of the peak.
 
     Parameters
     ----------
     env : ArrayLike
-        EMG envelope
+        1-D EMG envelope.
     peak_idxs : ArrayLike
-        indices of the peaks in the envelope
-    start_idxs : ArrayLike
-        indices of the start of each breath
+        Sample indices of the breath peaks.
     end_idxs : ArrayLike
-        indices of the end of each breath
-    threshold : float, optional, default=0.70
-        threshold for the expiratory time (Default value = 0.70)
+        Sample index of the end of each breath, same length as
+        ``peak_idxs``.
+    threshold : float, optional
+        Fraction of the peak value that marks the onset. Default is 0.7.
 
     Returns
     -------
-    cross_idxs : NDArray[np.int_]
-        indices of the expiratory times
+    NDArray[np.int_]
+        Sample index of the onset per breath. Breaths without a
+        crossing before their end are left out.
 
+    Warns
+    -----
+    UserWarning
+        If the onset could not be found for some breaths.
     """
     peak_idxs = np.asarray(peak_idxs)
     end_idxs = np.asarray(end_idxs)

@@ -1,8 +1,13 @@
-"""Copyright 2022 Netherlands eScience Center and University of Twente
+"""Process pneumatic (ventilator flow and volume) signals.
+
+Copyright 2022 Netherlands eScience Center and University of Twente.
 Licensed under the Apache License, version 2.0. See LICENSE for details.
 
-This file contains functions for processing pneumatic data.
-"""  # noqa: D205
+Detect inspiratory flow onsets and compute baseline-corrected volume
+from flow.
+"""
+
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -22,17 +27,18 @@ def zero_cros_flow(
     Parameters
     ----------
     flow : ArrayLike
-        The ventilator flow signal.
-    flow_threshold : float, default=0.3
-        The threshold for detection of inspiratory flow.
+        1-D flow signal, positive during inspiration (e.g. L/s).
+    flow_threshold : float, optional
+        Minimum peak flow of a breath, in the units of ``flow``.
+        Default is 0.3.
 
     Returns
     -------
     zc_idxs : NDArray[np.int64]
-        The indices of the zero crossings of the flow signal that are above
-        the flow_threshold.
+        Sample indices of the inspiratory onsets.
     zc_candi : NDArray[np.int64]
-        The indices of the zero crossings of the flow signal.
+        Sample indices of all sign changes of ``flow``, in either
+        direction (first sample after each change).
     """
     flow = np.asarray(flow)
     zc_candi = np.argwhere(np.diff(np.sign(flow))).flatten() + 1
@@ -55,7 +61,7 @@ def volume_computation(
     flow: ArrayLike,
     fs: float,
     zc_idxs: ArrayLike,
-    method: str,
+    method: Literal["Last point", "Last points", "Mask"],
 ) -> tuple[
     NDArray[np.float64],
     NDArray[np.float64],
@@ -64,41 +70,52 @@ def volume_computation(
 ]:
     """Compute the volume signal from the flow signal.
 
-    Function to compute the volume signal from the flow signal. The volume
-    signal is computed by integrating the flow signal. The volume signal is
+    The volume signal is computed by integrating the flow signal, and
     then baseline corrected using the end-expiratory samples. The end-
     expiratory samples are selected around the zero crossings of the flow
-    signal. The baseline correction method can be set to "Last point", "Last
-    points" or "Mask". The "Last point" option uses the zero crossing only.
-    "Last points" uses the samples up to 0.1 seconds before the zero crossing.
-    "Mask" selects the samples where the flow signal is below 0.01 L/s and the
-    raw volume signal is below 0.1 L.
+    signal.
+
+    End-expiratory samples are chosen with ``method``:
+    - ``"Last point"``: the samples at ``zc_idxs``; the baseline
+      values are median-filtered over 3 consecutive breaths.
+    - ``"Last points"``: the samples in the 0.1 s before each index in
+      ``zc_idxs``; median-filtered over about 0.1 s worth of samples.
+    - ``"Mask"``: all samples where flow is between -0.01 and 0 and the
+      uncorrected volume is below 0.1, in the units of ``flow`` and
+      volume (e.g. L/s and L); median-filtered over 5 samples.
+      ``zc_idxs`` is not used.
 
     Parameters
     ----------
     t : ArrayLike
-        The time vector.
+        Time axis, same length as ``flow``.
     flow : ArrayLike
-        The flow signal.
+        1-D flow signal, positive during inspiration (e.g. L/s).
     fs : float
-        The sampling frequency.
+        Sampling rate in Hz.
     zc_idxs : ArrayLike
-        The zero crossing indices.
+        Inspiratory onsets, e.g. from :func:`zero_cros_flow`; these
+        mark the ends of the preceding expirations.
     method : str
-        The baseline correction method. Can be "Last point", "Last points" or
-        "Mask".
+        End-expiratory sample selection: ``"Last point"``,
+        ``"Last points"`` or ``"Mask"`` (case-sensitive).
 
     Returns
     -------
     volume : NDArray[np.float64]
-        The baseline corrected volume signal.
+        Baseline-corrected volume, same length as ``t``.
     vol_baseline : NDArray[np.float64]
-        The baseline correction.
+        Baseline that was subtracted, same length as ``t``.
     volume_raw : NDArray[np.float64]
-        The raw volume signal.
+        Uncorrected volume, starting at 0, same length as ``t``.
     end_exp_idxs : NDArray[np.int64]
-        The end-expiratory indices.
+        Sample indices used to estimate the baseline.
 
+    Raises
+    ------
+    ValueError
+        If no end-expiratory samples are found, including when
+        ``method`` is not one of the options above.
     """
     t = np.asarray(t)
     zc_idxs = np.asarray(zc_idxs)

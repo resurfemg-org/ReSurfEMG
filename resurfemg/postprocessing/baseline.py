@@ -1,9 +1,12 @@
-"""Copyright 2024 University of Twente Licensed under the Apache License,
+"""Compute moving baselines of EMG envelopes.
+
+Copyright 2024 University of Twente. Licensed under the Apache License,
 version 2.0. See LICENSE for details.
 
-This file contains functions to calculate moving baselines from a filtered
-EMG envelope.
-"""  # noqa: D205
+A percentile-based moving baseline (Graßhoff et al., 2021) and an
+augmented slope-sum baseline that also accounts for the slope of the
+envelope.
+"""
 
 import numpy as np
 import pandas as pd
@@ -19,31 +22,32 @@ def moving_baseline(
     set_percentile: float = 33.0,
     omit_nan: bool = False,
 ) -> NDArray[np.float64]:
-    """Calculate the moving baseline from a signal envelope.
+    """Compute a moving percentile baseline of a signal envelope.
 
-    This function calculates a moving baseline from a envelope data in
-    accordance with Graßhoff et al. (2021).
+    The envelope is split into blocks of ``step_s`` samples. Each block
+    gets the ``set_percentile`` percentile of a ``window_s``-sample
+    window centred on the block's first sample. Follows Graßhoff et al.
+    (2021).
 
     Parameters
     ----------
     signal_env : ArrayLike
-        Envelope of the signal
+        1-D signal envelope, e.g. an RMS envelope of the EMG.
     window_s : int
-        Length in samples of the moving window used to calculate the baseline.
+        Window length in samples.
     step_s : int
-        Number of samples by which to step the moving window.
-        This determines the resolution of the baseline calculation.
-    set_percentile : float, optional, default=33.0
-        percentile value to use for baseline calculation (Default value = 33)
-    omit_nan : bool, optional, default=False
-        Whether to omit NaN values when calculating the percentile.
-        (Default value = False)
+        Block length in samples, i.e. how often the baseline value is
+        updated.
+    set_percentile : float, optional
+        Percentile (0-100) used as the baseline. Default is 33.
+    omit_nan : bool, optional
+        If True, ignore NaN values in the window. Default is False, in
+        which case a window containing NaN gives a NaN baseline.
 
     Returns
     -------
-    rolling_baseline : NDArray[np.float64]
-        The moving baseline for the signal envelope
-
+    NDArray[np.float64]
+        Piecewise-constant baseline, same length as ``signal_env``.
     """
     signal_env = np.asarray(signal_env)
     rolling_baseline = np.zeros((len(signal_env),))
@@ -77,44 +81,52 @@ def slopesum_baseline(
 ) -> tuple[
     NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], pd.Series
 ]:
-    """Calculate the augmented moving baseline from a signal envelope.
+    """Compute the slope-sum baseline of a signal envelope.
 
-    This function calculates the augmented version of the moving baseline over
-    a signal envelope, using a slope sum.
+    The baseline is computed in three steps:
+
+    1. The moving baseline is computed using :func:`moving_baseline`.
+    2. The augmented signal is built as the envelope plus the absolute
+       derivative of (envelope - moving baseline), smoothed over
+       ``ma_window`` samples.
+    3. In blocks of ``perc_window`` samples, take the
+       ``augm_percentile`` percentile of the augmented signal over a
+       window extending ``window_s`` samples on each side of the
+       block's first sample, ignoring NaN, and multiply it by 1.2.
 
     Parameters
     ----------
     signal_env : ArrayLike
-        Envelope of the signal
+        1-D signal envelope, e.g. an RMS envelope of the EMG.
     window_s : int
-        Length in samples of the moving window used to calculate the baseline.
+        Window length in samples for the moving baseline and its rolling
+        statistics; the slope-sum window spans ``window_s`` on each side.
     step_s : int
-        Number of samples by which to step the moving window.
-        This determines the resolution of the baseline calculation.
+        Block length in samples for the moving baseline.
     fs : int
-        EMG sampling rate
-    set_percentile : float, optional, default=33.0
-        percentile value to use for baseline calculation (Default value = 33)
-    augm_percentile : float, optional, default=25.0
-        percentile value to use for augmented baseline calculation
-        (Default value = 25)
-    ma_window : int
-        moving average window in samples for average dy/dt. Defaults to fs/2.
-    perc_window : int
-        number of consecutive samples with the same baseline value.
-        Defaults to fs.
+        Sampling rate in Hz.
+    set_percentile : float, optional
+        Percentile (0-100) for the moving baseline. Default is 33.
+    augm_percentile : float, optional
+        Percentile (0-100) for the slope-sum baseline. Default is 25.
+    ma_window : int | None, optional
+        Smoothing window for the derivative, in samples. Default is
+        None, which uses ``fs // 2`` (0.5 s).
+    perc_window : int | None, optional
+        Block length in samples for the slope-sum baseline. Default is
+        None, which uses ``fs`` (1 s).
 
     Returns
     -------
-    _slopesum_baseline : NDArray[np.float64]
-        The slopesum baseline for the signal envelope
+    slopesum_baseline : NDArray[np.float64]
+        Piecewise-constant slope-sum baseline, same length as ``signal_env``.
     y_baseline_mean : NDArray[np.float64]
-        The mean of the baseline
+        Rolling mean of the moving baseline over ``window_s`` samples.
     y_baseline_std : NDArray[np.float64]
-        The standard deviation of the baseline
+        Rolling standard deviation of the moving baseline over
+        ``window_s`` samples.
     y_baseline_series : pd.Series
-        The baseline as a pandas Series
-
+        The moving baseline from step 1.
     """
     if ma_window is None:
         ma_window = fs // 2
