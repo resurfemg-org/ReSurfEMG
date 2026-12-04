@@ -172,7 +172,7 @@ class TestNeuralExpiratoryTime(unittest.TestCase):
         self.env = -sawtooth(2 * np.pi * (self.t - 0.25), width=0.5)
         self.env[self.env < 0] = 0
         self.peak_idxs = np.arange(5, 85, 20)
-        self.end_idxs = np.arange(10, 100, 20)
+        self.end_idxs = self.peak_idxs + 5
         self.threshold = 0.6
 
     def test_neural_expiratory_time(self):

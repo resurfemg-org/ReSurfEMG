@@ -11,87 +11,136 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
+from numpy.typing import ArrayLike, NDArray
 
 from resurfemg.preprocessing.pneumatic import zero_cros_flow
 
 logger = logging.getLogger(__name__)
 
 
-def tau_mask(p_aw, flow, volume, peep, fs, zc_idxs=None, **kwargs):
-    """Function to create a mask for the breaths based on various criteria. The
+def tau_mask(
+    p_aw: ArrayLike,
+    flow: ArrayLike,
+    volume: ArrayLike,
+    peep: ArrayLike,
+    fs: int,
+    zc_idxs: ArrayLike | None = None,
+    **kwargs,
+) -> tuple[pd.DataFrame, NDArray[np.bool_], pd.DataFrame]:
+    """Create a mask for the breaths.
+
+    Function to create a mask for the breaths based on various criteria. The
     criteria include the difference between Paw and PEEP, the flow signal, and
     the quality of the breaths. The function returns a boolean mask indicating
     the samples that meet the criteria. Optional keyword arguments can be
     provided to customize the criteria: theta_paw_peep, theta_flow,
     flow_threshold (zero-crossing), min_duration, min_tv, max_v0, and min_vol.
-    :param p_aw: The airway pressure signal.
-    :type p_aw: ~numpy.ndarray
-    :param flow: The flow signal.
-    :type flow: ~numpy.ndarray
-    :param volume: The volume signal.
-    :type volume: ~numpy.ndarray
-    :param peep: The PEEP signal.
-    :type peep: ~numpy.ndarray
-    :param fs: The sampling rate of the signals.
-    :type fs: int
-    :param zc_idxs: The indices of the zero-crossings of the flow signal.
-    :type zc_idxs: ~numpy.ndarray
-    :param kwargs: Additional keyword arguments for the criteria.
-    :type kwargs: dict.
 
-    :return mask: A boolean mask indicating the samples that meet the criteria.
-    :rtype: ~numpy.ndarray
+    Parameters
+    ----------
+    p_aw : numpy.ndarray
+        The airway pressure signal.
+    flow : numpy.ndarray
+        The flow signal.
+    volume : numpy.ndarray
+        The volume signal.
+    peep : numpy.ndarray
+        The PEEP signal.
+    fs : int
+        The sampling rate of the signals.
+    zc_idxs : numpy.ndarray
+        The indices of the zero-crossings of the flow signal. (Default value = None)
+    kwargs : dict.
+        Additional keyword arguments for the criteria.
+
+    Returns
+    -------
+    mask : A boolean mask indicating the samples that meet the criteria.
+
+
     """
 
-    def _mask_paw_min_peep(p_aw, peep, theta_paw_peep=0.5):
-        """Select samples where the difference between Paw and PEEP is less than
-        the threshold theta_paw_peep.
-        :param p_aw: The airway pressure signal.
-        :type p_aw: ~numpy.ndarray
-        :param peep: The PEEP signal.
-        :type peep: ~numpy.ndarray
-        :param theta_paw_peep: difference threshold for between Paw and PEEP.
-        :type theta_paw_peep: float.
+    def _mask_paw_min_peep(
+        p_aw: NDArray[np.float64],
+        peep: NDArray[np.float64],
+        theta_paw_peep: float = 0.5,
+    ) -> NDArray[np.bool_]:
+        """Mask samples according to the difference between Paw and PEEP.
 
-        :return mask: A boolean mask indicating where the difference between
+        Select samples where the difference between Paw and PEEP is less than
+        the threshold theta_paw_peep.
+
+        Parameters
+        ----------
+        p_aw : numpy.ndarray
+            The airway pressure signal.
+        peep : numpy.ndarray
+            The PEEP signal.
+        theta_paw_peep : float.
+            The difference threshold for between Paw and PEEP. (Default value = 0.5)
+
+        Returns
+        -------
+        mask : A boolean mask indicating where the difference between
         Paw and PEEP is less than the threshold.
-        :rtype: ~numpy.ndarray
+
         """
         return np.abs(p_aw - peep) < theta_paw_peep
 
-    def _mask_expiration(flow, theta_flow=0.0):
-        """Select samples where the flow signal is negative (i.e., during
-        expiration).
-        :param flow: The flow signal.
-        :type flow: ~numpy.ndarray
-        :param theta_flow: The threshold for the flow signal.
-        :type theta_flow: float.
+    def _mask_expiration(
+        flow: NDArray[np.float64], theta_flow: float = 0.0
+    ) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
+        """Select expiration samples according to the flow signal.
 
-        :return mask_inspiration, mask_expiration: Boolean masks indicating
-        the inspiration and expiration phases.
-        :rtype: ~numpy.ndarray, ~numpy.ndarray
+        Select samples where the flow signal is negative (i.e., during
+        expiration).
+
+        Parameters
+        ----------
+        flow : numpy.ndarray
+            The flow signal.
+        theta_flow : float.
+            The threshold for the flow signal. (Default value = 0.0)
+
+        Returns
+        -------
+        mask_inspiration, mask_expiration: Boolean masks indicating
+            the inspiration and expiration phases.
+
         """
         mask_inspiration = flow >= theta_flow
         mask_expiration = flow < theta_flow
         return mask_inspiration, mask_expiration
 
     def _quality_mask(
-        breath_df, fs, min_duration=1.5, min_tv=0.2, max_v0=0.1, min_vol=-0.05
-    ):
+        breath_df: pd.DataFrame,
+        fs: int,
+        min_duration: float = 1.5,
+        min_tv: float = 0.2,
+        max_v0: float = 0.1,
+        min_vol: float = -0.05,
+    ) -> NDArray[np.bool_]:
         """Create a quality mask for the breaths based on various criteria.
-        :param breath_df: A DataFrame containing the breath identifiers and
-        associated signals.
-        :type breath_df: ~pandas.DataFrame
-        :param fs: The sampling rate of the signals.
-        :type fs: int
-        :param min_duration: The minimum duration of a breath in seconds.
-        :type min_duration: float
-        :param min_tv: The minimum tidal volume of a breath in liters.
-        :type min_tv: float
-        :param max_v0: The maximum volume at the end of a breath.
-        :type max_v0: float
-        :param min_vol: The minimum volume during a breath.
-        :type min_vol: float.
+
+        Parameters
+        ----------
+        breath_df : pandas.DataFrame
+            A DataFrame containing the breath identifiers and
+            associated signals.
+        fs : int
+            The sampling rate of the signals.
+        min_duration : float
+            The minimum duration of a breath in seconds. (Default value = 1.5)
+        min_tv : float
+            The minimum tidal volume of a breath in liters. (Default value = 0.2)
+        max_v0 : float
+            The maximum volume at the end of a breath. (Default value = 0.1)
+        min_vol : float.
+            The minimum volume during a breath. (Default value = -0.05)
+
+        Returns
+        -------
+        mask : A boolean mask indicating the samples that meet the quality criteria.
         """
         mask = np.zeros(len(breath_df), dtype=bool)
         breath_ids = np.unique(breath_df.breath_id.dropna())
@@ -108,6 +157,9 @@ def tau_mask(p_aw, flow, volume, peep, fs, zc_idxs=None, **kwargs):
                 mask[mask_breath] = True
         return mask
 
+    p_aw = np.asarray(p_aw)
+    flow = np.asarray(flow)
+    peep = np.asarray(peep)
     mask_paw_peep = _mask_paw_min_peep(
         p_aw, peep, theta_paw_peep=kwargs.get("theta_paw_peep", 0.5)
     )
@@ -142,17 +194,30 @@ def tau_mask(p_aw, flow, volume, peep, fs, zc_idxs=None, **kwargs):
     return breath_df, mask, df_submask
 
 
-def _breath_id(flow, zc_idxs, volume):
+def _breath_id(
+    flow: ArrayLike, zc_idxs: ArrayLike, volume: ArrayLike
+) -> pd.DataFrame:
     """Assign a unique identifier to each breath.
-    :param flow: The flow signal.
-    :type flow: ~numpy.ndarray
-    :param zc_idxs: The indices of the zero-crossings of the flow signal.
-    :type zc_idxs: ~numpy.ndarray.
 
-    :return df_breaths: A DataFrame containing the breath identifiers and
+    Parameters
+    ----------
+    flow : numpy.ndarray
+        The flow signal.
+    zc_idxs : numpy.ndarray
+        The indices of the zero-crossings of the flow signal.
+    volume : numpy.ndarray
+        The volume signal.
+
+    Returns
+    -------
+    df_breaths: A DataFrame containing the breath identifiers and
     associated signals.
-    :rtype: ~pandas.DataFrame
+
+
     """
+    flow = np.asarray(flow)
+    zc_idxs = np.asarray(zc_idxs)
+    volume = np.asarray(volume)
     # Initialize arrays
     sample_array = np.arange(len(flow))
     breath_array = np.full(flow.shape, np.nan)
@@ -171,7 +236,7 @@ def _breath_id(flow, zc_idxs, volume):
     breath_array[exp_idxs] = breath_idxs[exp_idxs]
     flow_output[exp_idxs] = flow[exp_idxs]
     volume_output[exp_idxs] = volume[exp_idxs]
-    breath_df = pd.DataFrame(
+    return pd.DataFrame(
         {
             "breath_id": pd.Series(breath_array),
             "flow": pd.Series(flow_output),
@@ -180,23 +245,31 @@ def _breath_id(flow, zc_idxs, volume):
         }
     )
 
-    return breath_df
 
+def tau_switch_smf(
+    df: pd.DataFrame, theta_act_exp: float = 4.685, verbose: bool = False
+) -> tuple[float, sm.regression.linear_model.RegressionResultsWrapper]:
+    """Estimate the time constant via robust linear model.
 
-def tau_switch_smf(df, theta_act_exp=4.685, verbose=False):
-    """Estimate the time constant (tau) using a robust linear model with Tukey's
+    Estimate the time constant (tau) using a robust linear model with Tukey's
     biweight function. The model is fitted to the end-expiratory slope between
     volume and flow data. The breath ID is included as a categorical variable
     to account for breath-specific offsets.
-    :param df: A DataFrame containing the flow, volume, and breath identifier.
-    :type df: ~pandas.DataFrame
-    :param theta_act_exp: The tuning constant for Tukey's biweight function.
-    :type theta_act_exp: float
-    :param verbose: If True, print the model summary and estimated tau.
-    :type verbose: bool.
 
-    :return tau, mdl: The estimated time constant and the fitted model.
-    :rtype: float, ~statsmodels.regression.linear_model.RLMResults
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        A DataFrame containing the flow, volume, and breath identifier.
+    theta_act_exp : float
+        The tuning constant for Tukey's biweight function. (Default value = 4.685)
+    verbose : bool.
+        If True, print the model summary and estimated tau. (Default value = False)
+
+    Returns
+    -------
+    tau, mdl: The estimated time constant and the fitted model.
+        If True, print the model summary and estimated tau. (Default value = False)
+
     """
     mdl = smf.rlm(
         "volume ~ flow + C(breath_id)",

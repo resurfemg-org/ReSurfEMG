@@ -14,12 +14,16 @@ from resurfemg.data_connector.tmsisdk_lite import Poly5Reader
 from resurfemg.postprocessing import features as feat
 
 synth_pocc_emg = os.path.join(
-    os.path.abspath(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
+    os.path.abspath(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+    ),
     "test_data",
     "emg_data_synth_pocc.Poly5",
 )
 synth_pocc_vent = os.path.join(
-    os.path.abspath(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
+    os.path.abspath(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+    ),
     "test_data",
     "vent_data_synth_pocc.Poly5",
 )
@@ -96,7 +100,9 @@ class TestTimeSeriesGroup(unittest.TestCase):
     )
 
     def test_time_product(self):
-        self.assertIn("PTPocc", self.p_vent.peaks["Pocc"].peak_df.columns.values)
+        self.assertIn(
+            "PTPocc", self.p_vent.peaks["Pocc"].peak_df.columns.values
+        )
         np.testing.assert_array_almost_equal(
             self.p_vent.peaks["Pocc"].peak_df["PTPocc"].values,
             np.array([7.96794678, 7.81619293, 7.89553107]),
@@ -104,7 +110,9 @@ class TestTimeSeriesGroup(unittest.TestCase):
 
     # Test Pocc quality
     parameter_names = {"time_product": "PTPocc"}
-    p_vent.test_pocc_quality("Pocc", parameter_names=parameter_names, verbose=False)
+    p_vent.test_pocc_quality(
+        "Pocc", parameter_names=parameter_names, verbose=False
+    )
 
     def test_pocc_quality_assessment(self):
         tests = ["baseline_detection", "consecutive_poccs", "pocc_upslope"]
@@ -127,44 +135,60 @@ class TestTimeSeriesGroup(unittest.TestCase):
     )
 
     def test_raw_data(self):
-        self.assertEqual(len(self.emg_timeseries[0]["raw"]), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0]["raw"]), len(self.y_emg[0, :])
+        )
 
     def test_to_numpy(self):
         self.assertEqual(len(self.emg_timeseries.to_numpy()), len(self.y_emg))
 
     def test_time_data(self):
-        self.assertEqual(len(self.emg_timeseries[0].t_data), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0].t_data), len(self.y_emg[0, :])
+        )
 
     emg_timeseries.filter_emg()
 
     def test_filtered_data(self):
-        self.assertEqual(len(self.emg_timeseries[0]["filt"]), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0]["filt"]), len(self.y_emg[0, :])
+        )
 
     emg_timeseries.get_ecg_peaks(overwrite=True)
     emg_timeseries.wavelet_denoising()
 
     def test_clean_data_wavelet_denosing(self):
-        self.assertEqual(len(self.emg_timeseries[0]["clean"]), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0]["clean"]), len(self.y_emg[0, :])
+        )
 
     emg_timeseries.gating()
 
     def test_clean_data_gating(self):
-        self.assertEqual(len(self.emg_timeseries[0]["clean"]), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0]["clean"]), len(self.y_emg[0, :])
+        )
 
     emg_timeseries.envelope(env_type="rms", signal_io=("clean", "env"))
 
     def test_env_data_rms(self):
-        self.assertEqual(len(self.emg_timeseries[0]["env"]), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0]["env"]), len(self.y_emg[0, :])
+        )
 
     emg_timeseries.envelope(env_type="arv", signal_io=("clean", "env"))
 
     def test_env_data_arv(self):
-        self.assertEqual(len(self.emg_timeseries[0]["env"]), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0]["env"]), len(self.y_emg[0, :])
+        )
 
     emg_timeseries.baseline()
 
     def test_baseline_data(self):
-        self.assertEqual(len(self.emg_timeseries[0]["baseline"]), len(self.y_emg[0, :]))
+        self.assertEqual(
+            len(self.emg_timeseries[0]["baseline"]), len(self.y_emg[0, :])
+        )
 
     # Find sEAdi peaks in one channel (sEAdi)
     emg_di = emg_timeseries[1]
@@ -175,7 +199,9 @@ class TestTimeSeriesGroup(unittest.TestCase):
         self.assertEqual(len(self.emg_di.peaks["breaths"].peak_df), 154)
 
     # Link ventilator Pocc peaks to EMG breaths
-    t_pocc_peaks_vent = p_vent.peaks["Pocc"].peak_df["peak_idx"] / p_vent.param["fs"]
+    t_pocc_peaks_vent = (
+        p_vent.peaks["Pocc"].peak_df["peak_idx"] / p_vent.param["fs"]
+    )
     emg_di.link_peak_set(
         peak_set_name="breaths",
         t_reference_peaks=t_pocc_peaks_vent,
@@ -186,7 +212,9 @@ class TestTimeSeriesGroup(unittest.TestCase):
         self.assertEqual(len(self.emg_di.peaks["Pocc"].peak_df), 3)
 
     # Calculate ETPs
-    emg_di.calculate_time_products(peak_set_name="Pocc", parameter_name="ETPdi")
+    emg_di.calculate_time_products(
+        peak_set_name="Pocc", parameter_name="ETPdi"
+    )
 
     def test_emg_time_product(self):
         self.assertIn("ETPdi", self.emg_di.peaks["Pocc"].keys())
@@ -197,7 +225,9 @@ class TestTimeSeriesGroup(unittest.TestCase):
 
     # Test emg_quality_assessment
     parameter_names = {"time_product": "ETPdi"}
-    emg_di.test_emg_quality("Pocc", verbose=False, parameter_names=parameter_names)
+    emg_di.test_emg_quality(
+        "Pocc", verbose=False, parameter_names=parameter_names
+    )
 
     def test_emg_quality_assessment(self):
         tests = ["interpeak_distance", "snr", "aub", "bell"]
@@ -257,12 +287,16 @@ class TestTimeSeriesGroup(unittest.TestCase):
 
         _, y_plot_data = axes[-1].lines[0].get_xydata().T
 
-        np.testing.assert_array_equal(self.emg_timeseries[-1]["env"], y_plot_data)
+        np.testing.assert_array_equal(
+            self.emg_timeseries[-1]["env"], y_plot_data
+        )
 
     def test_plot_peaks(self):
         _, axes = plt.subplots(nrows=1, ncols=3, figsize=(10, 6), sharex=True)
         self.emg_di.plot_curve_fits(axes=axes, peak_set_name="Pocc")
-        self.emg_di.plot_aub(axes=axes, signal_io=("env",), peak_set_name="Pocc")
+        self.emg_di.plot_aub(
+            axes=axes, signal_io=("env",), peak_set_name="Pocc"
+        )
         self.emg_timeseries.plot_peaks(
             peak_set_name="Pocc", axes=axes, channel_idxs=1, margin_s=0
         )
